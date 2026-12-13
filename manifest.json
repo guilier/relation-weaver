@@ -1,9 +1,9 @@
 {
   "id": "relation-weaver",
   "name": "Relation Weaver",
-  "version": "3.68.6",
+  "version": "3.80.4",
   "minAppVersion": "1.4.0",
-  "description": "多小说项目、多世界线与关系分类双向同步功能.",
+  "description": "事件集结构地图与时间线整理优化。",
   "author": "guilier",
   "isDesktopOnly": false
 }
