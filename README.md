@@ -5,7 +5,7 @@
 Characters · Relationships · Factions · Organizations · Positions · Territories · Timeline · Chapters · Foreshadowing · Story Logic Checks · Worldbuilding · Story Outline
 
 - **Plugin ID:** `relation-weaver`
-- **Current Version:** `3.68.6`
+- **Current Version:** `3.80.3`
 - **Author:** [guilier](https://github.com/guilier)
 - **Repository:** https://github.com/guilier/relation-weaver
 - **License:** MIT
