@@ -337,7 +337,7 @@ function collectStoryLogicIssues(view) {
 var debounce = obsidian.debounce;
 var NOVEL_COMPACT_HIDDEN = ['intimacy', 'continuity', 'world', 'chars', 'search', 'factions', 'graph', 'lifecycle', 'statistics', 'heatmap', 'importexport'];
 
-var NOVEL_PRIMARY_TAB_IDS = ['desk', 'relations', 'plots', 'outline', 'timeline', 'dashboard', 'chapterStatus'];
+var NOVEL_PRIMARY_TAB_IDS = ['desk', 'writing', 'relations', 'plots', 'outline', 'timeline', 'dashboard', 'chapterStatus'];
 
 var PLOT_STATUSES = ['埋设', '推进', '升级', '假回收', '并入', '回收', '搁置'];
 var PLOT_STATUS_DEFAULTS = { seed: '埋设', progress: '推进', upgrade: '升级', fakeClose: '假回收', merge: '并入', close: '回收', pause: '搁置' };
@@ -631,35 +631,38 @@ function deepCloneJson(value) {
     return JSON.parse(JSON.stringify(value));
 }
 
+function rwGetUndoFileTargets(view) {
+    var plugin = view && view.plugin, settings = plugin && plugin.settings || {};
+    return [
+        { key: 'characters', path: settings.charFile ? getCharFullPath(plugin) : '', cached: view && view._lastCharMd },
+        { key: 'timeline', path: settings.timelineFile ? getTimelineFullPath(plugin) : '', cached: view && view._lastTimelineMd },
+        { key: 'relations', path: getRelationMetaPath(plugin) },
+        { key: 'relationData', path: getDataPath(plugin) },
+        { key: 'outline', path: rwGetOutlinePath(plugin) },
+        { key: 'intimacyHistory', path: rwGetIntimacyHistoryPath(plugin) }
+    ].filter(function(t) { return !!t.path; });
+}
 function createUndoSnapshot(view, label) {
+    var settings = view.plugin.settings || {}, settingsState = {};
+    ['outlineEventLinks','timelineEventRegistry','chapterLibrary','worldlineCharacterHistory','worldlineChapterTimes','worldlineCharacterOverrides'].forEach(function(key) {
+        if (Object.prototype.hasOwnProperty.call(settings, key)) settingsState[key] = deepCloneJson(settings[key]);
+    });
     return {
-        label: label || '操作',
-        createdAt: Date.now(),
-        factions: deepCloneJson(view.factions || []),
-        relations: deepCloneJson(view.relations || []),
-        orgRelations: deepCloneJson(view.orgRelations || []),
-        orgMemberships: deepCloneJson(view.orgMemberships || []),
-        orgPositionDefs: deepCloneJson(view.orgPositionDefs || []),
-        orgTerritoryChanges: deepCloneJson(view.orgTerritoryChanges || []),
-        worldRecords: deepCloneJson(view.plugin.settings.worldRecords || []),
-        worldCategories: deepCloneJson(view.plugin.settings.worldCategories || []),
-        currentTimePoint: String(view.plugin.settings.currentTimePoint || ''),
-        intimacyHistory: deepCloneJson(view.plugin._intimacyHistory || [])
+        label: label || '操作', createdAt: Date.now(), projectId: rwGetProjectId(view.plugin),
+        worldlineId: (rwGetActiveWorldline(view.plugin) || {}).id || 'worldline-original', settingsState: settingsState,
+        factions: deepCloneJson(view.factions || []), relations: deepCloneJson(view.relations || []),
+        orgRelations: deepCloneJson(view.orgRelations || []), orgMemberships: deepCloneJson(view.orgMemberships || []),
+        orgPositionDefs: deepCloneJson(view.orgPositionDefs || []), orgTerritoryChanges: deepCloneJson(view.orgTerritoryChanges || []),
+        worldRecords: deepCloneJson(settings.worldRecords || []), worldCategories: deepCloneJson(settings.worldCategories || []),
+        currentTimePoint: String(settings.currentTimePoint || ''), intimacyHistory: deepCloneJson(view.plugin._intimacyHistory || [])
     };
 }
-
 async function captureFullUndoSnapshot(view, label, baseSnapshot) {
     var snapshot = baseSnapshot || createUndoSnapshot(view, label);
     snapshot.files = snapshot.files || {};
     if (!baseSnapshot) {
-        // 撤销/重做前的当前态也必须包含文件内容，不能只保存内存数组。
         snapshot._fileReads = {};
-        var targets = [
-            { key: 'characters', path: view.plugin.settings.charFile ? getCharFullPath(view.plugin) : '', cached: view._lastCharMd },
-            { key: 'timeline', path: view.plugin.settings.timelineFile ? getTimelineFullPath(view.plugin) : '', cached: view._lastTimelineMd }
-        ];
-        targets.forEach(function(target) {
-            if (!target.path) return;
+        rwGetUndoFileTargets(view).forEach(function(target) {
             var file = view.app && view.app.vault ? view.app.vault.getAbstractFileByPath(target.path) : null;
             if (!file) snapshot.files[target.key] = { path: target.path, exists: false, content: '' };
             else if (typeof target.cached === 'string') snapshot.files[target.key] = { path: target.path, exists: true, content: target.cached };
@@ -733,56 +736,47 @@ function restoreRelationsSnapshot(view, snapshot) {
 }
 
 async function applyHistorySnapshot(view, snapshot) {
+    if (snapshot.projectId && snapshot.projectId !== rwGetProjectId(view.plugin)) throw new Error('撤销记录属于另一部小说，已阻止跨项目恢复');
+    var activeWorldlineId = (rwGetActiveWorldline(view.plugin) || {}).id || 'worldline-original';
+    if (snapshot.worldlineId && snapshot.worldlineId !== activeWorldlineId) throw new Error('撤销记录属于另一条世界线，已阻止跨世界线恢复');
     restoreRelationsSnapshot(view, snapshot);
-    // 恢复人物与时间线原始 Markdown；先写文件，再刷新解析缓存，失败由外层回滚。
+    Object.keys(snapshot.settingsState || {}).forEach(function(key) { view.plugin.settings[key] = deepCloneJson(snapshot.settingsState[key]); });
     if (snapshot.files && view.app && view.app.vault) {
-        for (var fileKey of ['characters', 'timeline']) {
-            var fileSnapshot = snapshot.files[fileKey];
-            if (!fileSnapshot || !fileSnapshot.path) continue;
-            var existing = view.app.vault.getAbstractFileByPath(fileSnapshot.path);
-            if (fileSnapshot.exists === false) { if (existing) await view.app.vault.delete(existing); if (fileKey === 'characters') { view._lastCharMd = ''; view.chars = []; } if (fileKey === 'timeline') { view._lastTimelineMd = ''; view.timeline = []; } continue; }
-            if (existing) await view.app.vault.modify(existing, fileSnapshot.content);
-            else await view.app.vault.create(fileSnapshot.path, fileSnapshot.content);
-            if (fileKey === 'characters') { view._lastCharMd = fileSnapshot.content; view.chars = view.parseChars(fileSnapshot.content); }
-            if (fileKey === 'timeline') { view._lastTimelineMd = fileSnapshot.content; view.timeline = view.parseTimeline(fileSnapshot.content); }
+        for (var fileKey of Object.keys(snapshot.files)) {
+            var fsnap = snapshot.files[fileKey]; if (!fsnap || !fsnap.path) continue;
+            var existing = view.app.vault.getAbstractFileByPath(fsnap.path);
+            if (fsnap.exists === false) { if (existing) await view.app.vault.delete(existing); continue; }
+            var parent = fsnap.path.split('/').slice(0,-1).join('/');
+            if (parent && !await view.app.vault.adapter.exists(parent)) await view.app.vault.createFolder(parent).catch(function(){});
+            if (existing) await view.app.vault.modify(existing, fsnap.content); else await view.app.vault.create(fsnap.path, fsnap.content);
         }
+        if (snapshot.files.characters) { var c=snapshot.files.characters; view._lastCharMd=c.exists===false?'':c.content; view.chars=c.exists===false?[]:view.parseChars(c.content); }
+        if (snapshot.files.timeline) { var t=snapshot.files.timeline; view._lastTimelineMd=t.exists===false?'':t.content; view.timeline=t.exists===false?[]:view.parseTimeline(t.content); }
     }
     await view.plugin.saveSettings();
     await view.saveFactionsAndRelations({ skipGraphSync: true });
-    // 关系保存链路可能规范化人物 Markdown；再次写回快照字节，保证人物档案撤销精确还原。
-    if (snapshot.files && snapshot.files.characters) {
-        var charSnapshot = snapshot.files.characters;
-        var charExisting = view.app.vault.getAbstractFileByPath(charSnapshot.path);
-        if (charSnapshot.exists === false) { if (charExisting) await view.app.vault.delete(charExisting); view._lastCharMd = ''; view.chars = []; }
-        else { if (charExisting) await view.app.vault.modify(charExisting, charSnapshot.content); else await view.app.vault.create(charSnapshot.path, charSnapshot.content); view._lastCharMd = charSnapshot.content; view.chars = view.parseChars(charSnapshot.content); }
-    }
-    // 文件层也做逐字节校验，防止内存解析正确但 Markdown 实际未恢复。
+    // 关系保存链路可能规范化 Markdown；最后逐字节恢复全部快照文件，并逐一校验。
     if (snapshot.files && view.app && view.app.vault) {
-        for (var verifyKey of ['characters', 'timeline']) {
-            var expectedFile = snapshot.files[verifyKey];
-            if (!expectedFile || !expectedFile.path) continue;
-            var actualFile = view.app.vault.getAbstractFileByPath(expectedFile.path);
-            if (expectedFile.exists === false) {
-                if (actualFile) throw new Error((verifyKey === 'characters' ? '人物档案' : '时间线') + '文件删除校验未通过');
-            } else {
-                if (!actualFile) throw new Error((verifyKey === 'characters' ? '人物档案' : '时间线') + '文件缺失');
-                var actualContent = await view.app.vault.read(actualFile);
-                if (actualContent !== expectedFile.content) throw new Error((verifyKey === 'characters' ? '人物档案' : '时间线') + '文件内容校验未通过');
-            }
+        for (var restoreKey of Object.keys(snapshot.files)) {
+            var restoreFile=snapshot.files[restoreKey]; if(!restoreFile||!restoreFile.path)continue;
+            var target=view.app.vault.getAbstractFileByPath(restoreFile.path);
+            if(restoreFile.exists===false){if(target)await view.app.vault.delete(target);}
+            else if(target)await view.app.vault.modify(target,restoreFile.content);
+            else {var folder=restoreFile.path.split('/').slice(0,-1).join('/');if(folder&&!await view.app.vault.adapter.exists(folder))await view.app.vault.createFolder(folder).catch(function(){});await view.app.vault.create(restoreFile.path,restoreFile.content);}
+        }
+        if(snapshot.files.characters){var cf=snapshot.files.characters;view._lastCharMd=cf.exists===false?'':cf.content;view.chars=cf.exists===false?[]:view.parseChars(cf.content);}
+        if(snapshot.files.timeline){var tf=snapshot.files.timeline;view._lastTimelineMd=tf.exists===false?'':tf.content;view.timeline=tf.exists===false?[]:view.parseTimeline(tf.content);}
+        for(var verifyKey of Object.keys(snapshot.files)){
+            var expected=snapshot.files[verifyKey];if(!expected||!expected.path)continue;
+            var actual=view.app.vault.getAbstractFileByPath(expected.path);
+            if(expected.exists===false){if(actual)throw new Error(verifyKey+' 文件删除校验未通过');}
+            else{if(!actual)throw new Error(verifyKey+' 文件缺失');var actualText=await view.app.vault.read(actual);if(actualText!==expected.content)throw new Error(verifyKey+' 文件内容校验未通过');}
         }
     }
     var saved = await loadSavedData(view.plugin);
     if (JSON.stringify(view.plugin.settings.worldRecords || []) !== JSON.stringify(snapshot.worldRecords || []) || JSON.stringify(view.plugin.settings.worldCategories || []) !== JSON.stringify(snapshot.worldCategories || [])) throw new Error('世界观数据恢复校验未通过');
-    if (JSON.stringify(saved.factions || []) !== JSON.stringify(view.factions || []) ||
-        JSON.stringify(saved.relations || []) !== JSON.stringify(view.relations || []) ||
-        JSON.stringify(normalizeOrgRelations(saved.orgRelations || [])) !== JSON.stringify(view.orgRelations || []) ||
-        JSON.stringify(normalizeOrgMemberships(saved.orgMemberships || [])) !== JSON.stringify(view.orgMemberships || []) ||
-        JSON.stringify(normalizeOrgPositionDefs(saved.orgPositionDefs || [])) !== JSON.stringify(view.orgPositionDefs || []) ||
-        JSON.stringify(normalizeOrgTerritoryChanges(saved.orgTerritoryChanges || [])) !== JSON.stringify(view.orgTerritoryChanges || [])) {
-        throw new Error('恢复后的数据校验未通过');
-    }
-    invalidateTagCache(view.plugin);
-    view.buildIndexes();
+    if (JSON.stringify(saved.factions || []) !== JSON.stringify(view.factions || []) || JSON.stringify(saved.relations || []) !== JSON.stringify(view.relations || []) || JSON.stringify(normalizeOrgRelations(saved.orgRelations || [])) !== JSON.stringify(view.orgRelations || []) || JSON.stringify(normalizeOrgMemberships(saved.orgMemberships || [])) !== JSON.stringify(view.orgMemberships || []) || JSON.stringify(normalizeOrgPositionDefs(saved.orgPositionDefs || [])) !== JSON.stringify(view.orgPositionDefs || []) || JSON.stringify(normalizeOrgTerritoryChanges(saved.orgTerritoryChanges || [])) !== JSON.stringify(view.orgTerritoryChanges || [])) throw new Error('恢复后的数据校验未通过');
+    invalidateTagCache(view.plugin); view.buildIndexes();
 }
 
 async function runHistoryAction(view, direction) {
@@ -3393,7 +3387,7 @@ async function rwEnsureWorldlineChangeLogFiles(plugin) {
     if(changed) await plugin.saveSettings();
 }
 
-async function rwSwitchWorldline(view, id) {
+async function rwSwitchWorldlineUnlocked(view, id) {
     var plugin = view.plugin, list = rwGetWorldlines(plugin), next = list.find(function(w){return w.id === id;});
     if (!next || next.id === plugin.settings.activeTimelineWorldlineId) return;
     var current = rwGetActiveWorldline(plugin);
@@ -3417,6 +3411,34 @@ async function rwSwitchWorldline(view, id) {
     await view.loadAllData({silent:true});
     view.render();
     new obsidian.Notice('已切换至「' + next.name + '」');
+}
+// Project and worldline transitions share one queue. This prevents a project
+// switch and a worldline switch from interleaving their asynchronous saves,
+// path resolution, and view reloads.
+function rwQueueNovelTransition(plugin, task) {
+    if (!plugin) return Promise.resolve();
+    var previous = plugin._rwNovelTransitionPromise || Promise.resolve();
+    var run = previous.catch(function() {}).then(task);
+    plugin._rwNovelTransitionPromise = run;
+    return run.finally(function() {
+        if (plugin._rwNovelTransitionPromise === run) plugin._rwNovelTransitionPromise = null;
+    });
+}
+async function rwSwitchWorldline(view, id) {
+    var plugin = view && view.plugin;
+    if (!plugin) return;
+    var requestedProjectId = rwGetProjectId(plugin);
+    var requestedLoadToken = view._rwProjectLoadToken || 0;
+    return rwQueueNovelTransition(plugin, function() {
+        // Re-check after waiting in the queue: a stale selector event from the
+        // previous project/view must never switch a same-named ID in a new one.
+        if (!view || view.plugin !== plugin) return;
+        if (rwGetProjectId(plugin) !== requestedProjectId) return;
+        if ((view._rwProjectLoadToken || 0) !== requestedLoadToken) return;
+        var target = rwGetWorldlines(plugin).find(function(w) { return w && w.id === id; });
+        if (!target) return;
+        return rwSwitchWorldlineUnlocked(view, id);
+    });
 }
 function rwEnsureVaultFolder(adapter, folder) {
     return (async function ensure(dir) {
@@ -4147,12 +4169,173 @@ function getTimelineFirstAppearMap(timeline, charNames, plugin) {
     return map;
 }
 
+function rwGetFirstMentionSentence(body, name) {
+    body = String(body || '');
+    name = String(name || '').trim();
+    if (!name) return '';
+    var idx = body.indexOf(name);
+    if (idx < 0) return '';
+    // 用户定义的句子边界为中文句号「。」；不把逗号、分号或换行误判为句末。
+    var start = body.lastIndexOf('。', idx);
+    start = start < 0 ? 0 : start + 1;
+    var end = body.indexOf('。', idx);
+    end = end < 0 ? body.length : end + 1;
+    return body.slice(start, end)
+        .replace(/^\s*(?:#+\s*|>\s*|[-*+]\s*)*/, '')
+        .replace(/\s+/g, ' ').trim();
+}
+
+// 章节正文人物索引的唯一扫描入口。以人物档案中的正式姓名为键，兼容字号、别名、称号、化名等字段；
+// 同一人物多个称呼均指向同一条记录，并按正文中的最早出现位置提取原句。
+function rwScanChapterCharacterMentions(body, chars) {
+    body = String(body || '');
+    // YAML frontmatter 是文件元数据，不属于章节正文出场内容。
+    body = body.replace(/^\uFEFF?---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, '');
+    body = body.replace(/^\s*#{1,6}\s+.*$/gm, ''); // 章节标题不作为正文人物出场。
+    body = body.replace(/<!--[\s\S]*?-->/g, '');
+    var mentions = [], firstMentionSentences = {}, mentionAliases = {};
+    (chars || []).forEach(function (character) {
+        var canonical = String(character && character.name || '').trim();
+        if (!canonical) return;
+        var fields = character.fields || {};
+        var aliases = [canonical];
+        ALIAS_FIELD_NAMES.forEach(function (fieldName) {
+            var raw = fields[fieldName];
+            if (raw == null) return;
+            (Array.isArray(raw) ? raw : String(raw).split(/[,，、;；|\n\/]+/)).forEach(function (value) {
+                var alias = String(value || '').trim();
+                if (alias && alias.length >= 2 && aliases.indexOf(alias) < 0) aliases.push(alias);
+            });
+        });
+        aliases = aliases.filter(function (alias) { return alias.length >= 2; });
+        var best = null;
+        aliases.forEach(function (alias) {
+            var at = body.indexOf(alias);
+            if (at < 0) return;
+            if (!best || at < best.index || (at === best.index && alias.length > best.alias.length)) best = { index: at, alias: alias };
+        });
+        if (best) {
+            mentions.push(canonical);
+            firstMentionSentences[canonical] = rwGetFirstMentionSentence(body, best.alias);
+            mentionAliases[canonical] = best.alias;
+        }
+    });
+    mentions.sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+    return { mentions: mentions, firstMentionSentences: firstMentionSentences, mentionAliases: mentionAliases };
+}
+
+function rwChapterMentionTimeInfo(chapter) {
+    var raw = String(chapter && chapter.storyTime || '').trim();
+    var segments = rwSplitChapterStoryTimes(raw);
+    if (!segments.length) return { time: '', timeLabel: '时间未标注', segments: [], ambiguous: false, sortValue: null };
+    if (segments.length > 1) return { time: '', timeLabel: segments.join('；') + '（具体出场时间待确认）', segments: segments, ambiguous: true, sortValue: null };
+    var time = rwGetChapterDefaultStoryTime(raw);
+    var parsed = parseHistoricalDate(time);
+    return { time: time, timeLabel: time || segments[0], segments: segments, ambiguous: false, sortValue: parsed && parsed.sortValue != null ? parsed.sortValue : null };
+}
+
+function rwChapterMentionVisibleAtTime(chapter, currentTimePoint) {
+    var current = String(currentTimePoint || '').trim();
+    if (!current) return true;
+    var cutoff = parseHistoricalDate(current);
+    if (!cutoff || cutoff.sortValue == null) return true;
+    var info = rwChapterMentionTimeInfo(chapter);
+    if (!info.segments.length) return true; // 未标注故事时间的章节保留为「时间未标注」，不静默丢失。
+    var values = info.segments.map(function (segment) {
+        var value = rwGetChapterDefaultStoryTime(segment);
+        var parsed = parseHistoricalDate(value);
+        return parsed && parsed.sortValue != null ? parsed.sortValue : null;
+    });
+    // 多时间段章节无法推断人物究竟出现在哪一段；只有所有段都已到达当前时间点时才显示，避免提前剧透。
+    if (info.ambiguous) return values.every(function (v) { return v !== null && v <= cutoff.sortValue; });
+    return values[0] === null || values[0] <= cutoff.sortValue;
+}
+
+function rwGetChapterAppearanceEntries(settings, characterName, currentTimePoint, applyCurrentTimeFilter) {
+    var chapters = settings && settings.chapterLibrary && Array.isArray(settings.chapterLibrary.chapters) ? settings.chapterLibrary.chapters : [];
+    var result = [];
+    chapters.forEach(function (chapter) {
+        if ((chapter.mentions || []).indexOf(characterName) < 0) return;
+        if (applyCurrentTimeFilter && !rwChapterMentionVisibleAtTime(chapter, currentTimePoint)) return;
+        var timeInfo = rwChapterMentionTimeInfo(chapter);
+        var sentence = chapter.firstMentionSentences && chapter.firstMentionSentences[characterName] || '';
+        var detail = sentence ? '正文首次出现：「' + sentence + '」' : '正文首次出现句尚未建立，请重新扫描章节库。';
+        if (timeInfo.ambiguous) detail += ' · 本章包含多个故事时间段，尚不能确定人物出现于哪一段。';
+        else if (!timeInfo.time) detail += ' · 本章尚未设置故事时间。';
+        result.push({ time: timeInfo.time, timeLabel: timeInfo.timeLabel, timeInfo: timeInfo, type: '章节出场', title: '正文出场 · ' + (chapter.name || '未命名章节'), detail: detail, chapter: chapter, sortValue: timeInfo.sortValue });
+    });
+    return result;
+}
+
+function rwGetCharacterMentionSignature(chars) {
+    return JSON.stringify((chars || []).map(function (c) {
+        var fields = c && c.fields || {}, aliases = [];
+        ALIAS_FIELD_NAMES.forEach(function (key) {
+            var raw = fields[key];
+            if (raw != null) aliases = aliases.concat(Array.isArray(raw) ? raw : String(raw).split(/[,，、;；|\n\/]+/));
+        });
+        return [String(c && c.name || '').trim(), aliases.map(function (v) { return String(v || '').trim(); }).filter(Boolean).sort()];
+    }).sort(function (a, b) { return a[0].localeCompare(b[0], 'zh-CN'); }));
+}
+
+// 生命周期/历史履历打开时做轻量增量校验：只重扫正文文件发生变化或人物姓名/别名集合变化的章节。
+// 同时清理已删除正文文件的索引，避免旧 mentions 长期残留。后台刷新失败不影响当前已有数据展示。
+async function rwEnsureChapterMentionIndexFresh(view) {
+    if (!view || !view.plugin || !view.app || view._chapterMentionRefreshPromise) return view && view._chapterMentionRefreshPromise;
+    var settings = view.plugin.settings || {}, library = settings.chapterLibrary;
+    if (!library || !String(library.folder || '').trim() || !Array.isArray(library.chapters)) return;
+    var folder = String(library.folder).replace(/^\/+|\/+$/g, '') + '/';
+    var signature = rwGetCharacterMentionSignature(view.chars || []);
+    view._chapterMentionRefreshPromise = (async function () {
+        var files = view.app.vault.getMarkdownFiles().filter(function (f) { return f.path.indexOf(folder) === 0; });
+        var oldByPath = Object.create(null);
+        library.chapters.forEach(function (ch) { if (ch && ch.path) oldByPath[ch.path] = ch; });
+        var next = [], changed = false;
+        for (var i = 0; i < files.length; i++) {
+            var file = files[i], old = oldByPath[file.path] || null;
+            var mtime = file.stat && Number(file.stat.mtime || 0) || 0;
+            var stale = !old || Number(old.sourceMtime || 0) !== mtime || old.mentionSignature !== signature || !Array.isArray(old.mentions) || !old.firstMentionSentences;
+            if (!stale) { next.push(old); delete oldByPath[file.path]; continue; }
+            var body = await view.app.vault.cachedRead(file);
+            var index = rwScanChapterCharacterMentions(body, view.chars || []);
+            var chapterNo = old && old.chapterNumber != null ? old.chapterNumber : rwExtractChapterNumber(file.basename);
+            if (chapterNo == null) { var heading = body.match(/^\s*(?:#\s*)?第\s*[零〇一二两三四五六七八九十百千万\d]+\s*章[^\n]*/m); if (heading) chapterNo = rwExtractChapterNumber(heading[0]); }
+            next.push({ path: file.path, name: file.basename, storyTime: old ? String(old.storyTime || '') : '', chapterNumber: chapterNo,
+                mentions: index.mentions, firstMentionSentences: index.firstMentionSentences, mentionAliases: index.mentionAliases,
+                sourceMtime: mtime, mentionSignature: signature });
+            changed = true;
+        }
+        if (Object.keys(oldByPath).length) changed = true;
+        if (changed) {
+            next.sort(function (a, b) {
+                var an = a.chapterNumber != null ? Number(a.chapterNumber) : rwExtractChapterNumber(a.name || a.path);
+                var bn = b.chapterNumber != null ? Number(b.chapterNumber) : rwExtractChapterNumber(b.name || b.path);
+                if (an != null && bn != null && an !== bn) return an - bn;
+                if (an != null && bn == null) return -1;
+                if (bn != null && an == null) return 1;
+                return String(a.path || '').localeCompare(String(b.path || ''), 'zh-CN');
+            });
+            library.chapters = next;
+            await view.plugin.saveSettings();
+            // 只在当前视图仍处于挂载状态时刷新，避免异步扫描结束后覆盖用户正在编辑的其他页面。
+            if (view.containerEl && view.containerEl.isConnected && typeof view.render === 'function') view.render();
+        }
+    })().catch(function (err) {
+        console.warn('[Relation Weaver] 章节人物索引增量更新失败：', err);
+    }).finally(function () { view._chapterMentionRefreshPromise = null; });
+    return view._chapterMentionRefreshPromise;
+}
+
 function getChapterFirstAppearMap(view) {
     var map = Object.create(null);
     var settings = view && view.plugin && view.plugin.settings || {};
     var chapters = settings.chapterLibrary && Array.isArray(settings.chapterLibrary.chapters) ? settings.chapterLibrary.chapters.slice() : [];
-    // 章节库 mentions 是扫描正文得到的姓名索引；按章节编号排序，优先确定文本首次出现章节。
-    chapters.sort(function(a, b) {
+    // 首次出场按可解析的故事时间排序；故事时间缺失/无法解析时，才以章节序号和路径作稳定兜底。
+    chapters.sort(function (a, b) {
+        var at = rwChapterMentionTimeInfo(a), bt = rwChapterMentionTimeInfo(b);
+        if (at.sortValue !== null && bt.sortValue !== null && at.sortValue !== bt.sortValue) return at.sortValue - bt.sortValue;
+        if (at.sortValue !== null && bt.sortValue === null) return -1;
+        if (bt.sortValue !== null && at.sortValue === null) return 1;
         var an = a.chapterNumber != null ? Number(a.chapterNumber) : rwExtractChapterNumber(a.name || a.path);
         var bn = b.chapterNumber != null ? Number(b.chapterNumber) : rwExtractChapterNumber(b.name || b.path);
         if (an != null && bn != null && an !== bn) return an - bn;
@@ -4160,20 +4343,18 @@ function getChapterFirstAppearMap(view) {
         if (bn != null && an == null) return 1;
         return String(a.path || a.name || '').localeCompare(String(b.path || b.name || ''), 'zh-CN');
     });
-    chapters.forEach(function(ch, index) {
-        (ch.mentions || []).forEach(function(rawName) {
+    chapters.forEach(function (ch, index) {
+        (ch.mentions || []).forEach(function (rawName) {
             var name = String(rawName || '').trim();
             if (!name || map[name]) return;
-            var time = String(ch.storyTime || '').trim();
-            var defaultTime = rwGetChapterDefaultStoryTime(time);
+            var info = rwChapterMentionTimeInfo(ch);
             var chapterName = String(ch.name || ch.path || '').replace(/\.md$/i, '');
             map[name] = {
-                chapter: ch,
-                chapterIndex: index,
-                location: (defaultTime ? defaultTime + ' · ' : '') + chapterName,
-                storyTime: defaultTime,
-                chapterTimeRange: time,
-                sortValue: getTimeSortValue(defaultTime)
+                chapter: ch, chapterIndex: index,
+                location: (info.time ? info.time + ' · ' : '') + chapterName,
+                storyTime: info.time, chapterTimeRange: String(ch.storyTime || ''),
+                firstSentence: ch.firstMentionSentences && ch.firstMentionSentences[name] || '',
+                sortValue: info.sortValue, timeAmbiguous: info.ambiguous
             };
         });
     });
@@ -4269,42 +4450,8 @@ async function setCharFieldInMd(app, plugin, charName, fieldName, fieldValue) {
 }
 
 async function syncFirstAppearFromEvent(app, plugin, view, evt) {
-    // 首次出现改由章节正文扫描决定；时间线事件不再自动写入人物档案。
+    // 首次出现由统一章节正文索引决定；时间线事件仅作为事件履历，不覆盖作者的人物档案字段。
     return { synced: [], skipped: [], mismatched: [] };
-    if (plugin.settings.syncFirstAppearOnEvent === false) {
-        return { synced: [], skipped: [], mismatched: [] };
-    }
-    if (!isAppearTimelineTag(evt.tag)) {
-        return { synced: [], skipped: [], mismatched: [] };
-    }
-    var appeared = findCharsInEvent(evt.event, view.charNames);
-    if (!appeared.length) {
-        return { synced: [], skipped: [], mismatched: [] };
-    }
-    var fieldName = plugin.settings.firstAppearFieldName || '正文首次出现';
-    var location = formatFirstAppearFromEvent(evt, plugin.settings);
-    var synced = [];
-    var skipped = [];
-    var mismatched = [];
-
-    for (var i = 0; i < appeared.length; i++) {
-        var name = appeared[i];
-        var charData = view.findChar(name);
-        if (!charData) {
-            skipped.push(name);
-            continue;
-        }
-        var current = view.getFieldValue(charData, fieldName);
-        if (current && !firstAppearValuesMatch(current, location)) {
-            mismatched.push({ name: name, current: current, location: location });
-            continue;
-        }
-        if (current && firstAppearValuesMatch(current, location)) continue;
-        var ok = await setCharFieldInMd(app, plugin, name, fieldName, location);
-        if (ok) synced.push(name);
-        else skipped.push(name);
-    }
-    return { synced: synced, skipped: skipped, mismatched: mismatched };
 }
 
 function needsEmptyStateGuide(view) {
@@ -4429,10 +4576,12 @@ var VIEW_TYPE = 'my-char-view';
 // ========== Tab 配置（支持按场景隐藏）==========
 var ALL_VIEW_TABS = [
     { id: 'desk', desc: '设定侧栏：关系、亲密度、伏笔、穿帮', alwaysShow: true },
+    { id: 'writing', desc: '当前正文的写作现场：人物关系、前文经历、章节资料与逻辑检查' },
     { id: 'relations', desc: '人物之间的关系' },
     { id: 'intimacy', desc: '亲密度变化历史' },
     { id: 'plots', desc: '未回收伏笔清单' },
     { id: 'outline', desc: '节拍、三幕与章节目录' },
+    { id: 'structureMap', desc: '按章节、情节线与故事时间浏览全书结构' },
     { id: 'chapterStatus', desc: '当前正文的事件、人物、阵营与伏笔总览' },
     { id: 'world', desc: '地点、道具、功法、组织、地图' },
     { id: 'continuity', desc: '时间线穿帮检查' },
@@ -4457,6 +4606,7 @@ var USE_CASE_TERMS = {
 
 var TAB_LABEL_TEMPLATES = {
     desk: '📌 设定侧栏',
+    writing: '✍️ 正在写作',
     chars: '👥 ',
     search: '🔍 ',
     factions: '🏰 ',
@@ -4464,6 +4614,7 @@ var TAB_LABEL_TEMPLATES = {
     intimacy: '❤️ 亲密度史',
     plots: '🧵 伏笔回收',
     outline: '🧭 大纲',
+    structureMap: '🗺️ 结构地图',
     world: '🌍 世界观',
     continuity: '⚠️ 时间线穿帮',
     graph: '🕸️ ',
@@ -4561,6 +4712,76 @@ function shouldHideLifecycleFields(plugin) {
     return mode === 'diary' || mode === 'knowledge';
 }
 
+// 3.74.0：按需打开的逐项功能说明。说明采用弹窗，不占用主工作区宽度。
+var RW_FEATURE_GUIDES = {
+  desk: {title:'创作工作台',intro:'项目数据总览与各模块入口。这里的数字卡片可直接跳转到对应模块。',steps:['查看人物、事件、关系和阵营数量。','点击分类卡片进入具体模块。','需要查找功能时，使用左侧导航搜索；需要了解操作时，点击顶部“？”查看对应说明。'],tips:'工作台不负责存放人物或事件正文，具体资料仍在各自模块和 Markdown 文件中。'},
+  writing: {title:'正在写作',intro:'围绕 Obsidian 当前打开的正文，集中查看本章资料、涉及人物之间的关系，以及人物在前文中的出场经历。它读取现有章节库、人物档案、关系和时间线，不另建一套重复资料。',steps:['先在 Obsidian 编辑区打开正在写的章节 Markdown。','确认插件设置中的“章节正文文件夹”指向正文所在目录，并在时间线的“章节库与故事时间”中扫描章节、设置故事时间。','打开“正在写作”，查看本章关联事件、大纲、人物、阵营和伏笔。','在“人物关系速查”中回看本章人物与其他人物的当前关系；在“前文出场回顾”中查看人物此前出现过的章节。','写作时可切换到双工作区，将“正在写作”与“故事逻辑检查”并排；需要追查事件时可直接跳转时间线。'],tips:'前文回顾依赖章节库已扫描并建立人物出场索引；关系展示使用当前项目、当前世界线与当前故事时间下插件已读取的关系数据。未设置故事时间或未建立关联时，模块会明确提示资料不足，不会自行编造。'},
+  chars: {title:'人物档案 / 实体索引',intro:'集中管理人物资料。人物档案以独立 Markdown 笔记为基础，插件读取配置的实体数据文件夹。',steps:['在人物档案页面点击“添加人物”或“快速添加人物”，填写姓名和资料并保存。','需要手动管理 Markdown 文件时，打开 Obsidian 文件列表，在设置的“实体数据文件夹”内新建或编辑人物笔记。','打开插件设置 → 实体数据文件夹，确认该文件夹路径；索引文件名“人物索引.md”用于索引，不是每个人物的档案文件。','回到人物档案模块刷新/重新载入数据，检查人物是否被识别。'],tips:'建议优先通过插件的人物新增入口创建档案，以保证字段格式一致。手动新建 MD 时，放在实体数据文件夹内，并使用清晰的人物标题。'},
+  relations: {title:'人物关系',intro:'记录人物之间的关系类型、描述与相关时间信息。',steps:['先确保关系双方已经有人物档案。','进入人物关系，点击添加关系。','选择关系双方和关系类型，补充描述、起止时间等信息。','保存后可从人物详情或关系图谱查看关联。'],tips:'关系是双向关联数据，不需要为同一对人物重复创建正反两条关系。'},
+  intimacy: {title:'亲密度历史',intro:'追踪人物关系亲密度的变化过程，而不只是显示当前数值。',steps:['先在人物关系中建立双方关系。','打开关系详情，修改亲密度等级。','填写变化原因；如有对应事件，可关联事件。','在亲密度历史中按人物组合筛选，查看变化记录与曲线。'],tips:'只有发生并保存的亲密度变更才会形成历史记录。'},
+  lifecycle: {title:'人物生命周期',intro:'结合故事时间查看人物出生、首次出场、死亡等时间状态。',steps:['进入人物档案，编辑出生、首次出场、死亡等时间字段。','在时间线或当前时间设置中确定故事时间点。','打开生命周期页面，查看人物在时间轴上的位置和状态。','如果人物时间与事件顺序不一致，可进一步使用故事逻辑检查。'],tips:'自定义历法时，先在插件设置中配置历法；字段中的明确故事时间优先于推算。'},
+  heatmap: {title:'人物出场热力图',intro:'汇总人物在时间线事件中的出现频率，帮助发现人物出场过少或过于集中的情况。',steps:['先在时间线事件正文中写入人物姓名，或使用出场相关标签。','确认事件已保存并能被时间线读取。','打开出场热力图，按人物或时间范围观察分布。'],tips:'热力图依据可识别的事件文本统计；仅建立人物档案但未在事件中出现，不会自动产生出场记录。'},
+  factions: {title:'阵营与组织管理',intro:'管理阵营、派系、组织，以及人物归属和组织层级。',steps:['进入阵营管理，新增或编辑阵营/组织资料。','为组织设置上级组织、下级组织或相关分类。','在人物档案或组织成员管理中维护人物归属。','需要查看结构时，打开关系图谱中的组织关系视图。'],tips:'职位定义与组织层级是不同概念；职位体系可复用，组织层级按实际设定灵活配置。'},
+  world: {title:'世界观资料库',intro:'管理地点、道具、规则等非人物类世界观资料。',steps:['进入世界观资料库，选择资料类别。','新增资料卡并填写名称、描述及关联信息。','保存后可在章节、事件等相关模块中引用。','如需调整资料 Markdown 的存放位置，前往插件设置的“资料文件位置”区域。'],tips:'人物档案、关系阵营和世界观资料属于不同数据类型，不要把人物档案 MD 放进世界观资料文件路径。'},
+  outline: {title:'故事大纲',intro:'组织故事结构、章节目录、节拍与三幕式规划。',steps:['进入故事大纲，创建或编辑大纲节点/章节条目。','按故事需要安排章节顺序、层级和内容摘要。','需要把章节与具体事件对应时，继续使用章节情况或时间线事件关联功能。'],tips:'大纲用于规划结构；时间线记录故事世界内事件发生的时间，两者可以关联但不是同一份内容。'},
+  chapterStatus: {title:'章节情况',intro:'围绕当前章节汇总事件、人物、阵营和伏笔，并承接章节与时间线的关联。',steps:['先在插件设置中配置“章节正文文件夹”，让插件知道到哪里扫描正文。','在时间线的章节库与故事时间功能中扫描/管理章节。','为章节设置故事时间，并关联对应时间线事件。','打开章节情况查看当前章节的事件、人物、阵营和伏笔信息。'],tips:'一个章节可以关联多个事件，一个事件也可以关联多个章节；请按实际叙事关系建立关联。'},
+  plots: {title:'伏笔管理',intro:'从时间线事件中汇总情节线，追踪埋设、推进与回收。',steps:['在时间线事件中填写一致的情节线/伏笔名称。','在相关事件中持续使用同一名称，标记埋设、推进或回收信息。','打开伏笔管理，筛选未回收或已回收情节线。','点击条目回看组成该情节线的事件。'],tips:'时间线事件是伏笔信息的来源；伏笔页负责聚合展示，不需要在伏笔页重复录入事件。'},
+  timeline: {title:'时间线与 Markdown 文件',intro:'按故事时间管理事件。每条世界线拥有自己的时间线 Markdown 文件。',steps:['进入时间线，使用新增事件入口创建事件，填写故事时间、事件内容及相关人物。','时间线文件的位置可在插件设置 → 世界线与 Markdown 文件管理中查看和调整。','也可在插件设置的“时间线数据文件夹 / 时间线文件名”设置原始世界线的默认位置。','手动编辑 MD 后，回到时间线刷新数据，确认格式与事件内容被正确识别。'],tips:'不要随意移动或重命名已在使用的文件；若移动了文件，务必同步更新设置中的路径。'},
+  continuity: {title:'故事逻辑检查',intro:'检查人物年龄、出场时间、死亡后出场及事件时间顺序等连续性问题。',steps:['先完善人物出生、首次出场、死亡等时间字段。','为时间线事件填写明确的故事时间。','设置当前故事时间点，或选择要检查的世界线。','打开故事逻辑检查，查看问题条目并跳转到对应人物或事件修正。'],tips:'检查结果依赖已有档案和事件信息；资料缺失时，先补齐基础时间数据。'},
+  graph: {title:'关系图谱',intro:'把人物关系或组织关系可视化，辅助理解关系网络。',steps:['先在人物关系或阵营管理中建立关系数据。','打开关系图谱，选择人物关系或组织关系视图。','使用搜索、缩放、拖动和节点详情查看具体关联。','发现关系缺失时，返回对应管理模块编辑，图谱会基于数据重新绘制。'],tips:'图谱展示已有关系，不会自动替代关系编辑或创建关系。'},
+  statistics: {title:'统计分析',intro:'汇总人物、关系和事件等数据，帮助观察项目资料规模与分布。',steps:['先在人物、关系、阵营和时间线模块积累资料。','打开统计分析查看汇总结果。','点击可交互的数据项（若有）进入对应模块进一步检查。'],tips:'统计结果取决于当前小说项目及当前可读取的数据。'},
+  dashboard: {title:'写作仪表盘',intro:'展示当前项目的写作数据、人物状态和待办提醒。',steps:['在设置或仪表盘中确认当前故事时间点。','查看人物、事件、关系和阵营统计。','点击待办提醒定位未出场人物、孤立人物或时间逻辑问题。'],tips:'仪表盘是检查与导航入口，不会自动修改人物或事件资料。'},
+  search: {title:'全局搜索',intro:'跨模块查找人物、事件及其他设定资料。',steps:['输入人物名、事件关键词或设定名称。','查看搜索结果所属模块。','点击结果进入对应内容继续查看或编辑。'],tips:'搜索不到时，先确认对应 Markdown 文件已放在正确目录且已被插件读取。'},
+  importexport: {title:'备份、导入与迁移',intro:'用于项目数据备份、导入、导出和恢复。',steps:['执行批量导入或恢复前，先创建快照/备份。','选择正确的数据来源和目标小说项目。','先检查预览与冲突信息，再确认执行。','操作完成后检查人物、关系、组织和时间线数据。'],tips:'不同小说项目的数据彼此隔离；导入前务必确认当前选中的项目，避免把资料导入错误的小说。'}
+};
+
+function rwOpenFeatureGuide(view, featureId) {
+  var modal = new obsidian.Modal(view.app);
+  modal.modalEl.addClass('rw-feature-guide-modal');
+  var id = featureId || view.tab || 'desk';
+  var guide = RW_FEATURE_GUIDES[id] || RW_FEATURE_GUIDES.desk;
+  modal.titleEl.setText('使用说明 · ' + guide.title);
+  var body = modal.contentEl;
+  body.createEl('p', { text: guide.intro, cls: 'rw-guide-intro' });
+  body.createEl('h4', { text: '操作步骤' });
+  var ol = body.createEl('ol', { cls: 'rw-guide-steps' });
+  guide.steps.forEach(function(step){ ol.createEl('li', { text: step }); });
+  var tip = body.createEl('div', { cls: 'rw-guide-tip' });
+  tip.createEl('strong', { text: '使用提示' }); tip.createEl('p', { text: guide.tips });
+  var selectWrap = body.createEl('div', { cls: 'rw-guide-switch' });
+  selectWrap.createEl('label', { text: '查看其他功能说明' });
+  var select = selectWrap.createEl('select', { cls: 'dropdown' });
+  Object.keys(RW_FEATURE_GUIDES).forEach(function(key){ var op=select.createEl('option',{text:RW_FEATURE_GUIDES[key].title});op.value=key; });
+  select.value = RW_FEATURE_GUIDES[id] ? id : 'desk';
+  select.addEventListener('change', function(){ modal.close(); rwOpenFeatureGuide(view, select.value); });
+  var footer = body.createEl('div', { cls: 'rw-guide-footer' });
+  var settingsBtn = footer.createEl('button', { text: '打开插件设置' });
+  settingsBtn.addEventListener('click', function(){ modal.close(); view.app.setting.open(); view.app.setting.openTabById(view.plugin.manifest.id); });
+  var closeBtn = footer.createEl('button', { text: '关闭', cls: 'mod-cta' }); closeBtn.addEventListener('click', function(){ modal.close(); });
+  modal.open();
+}
+
+function rwOpenGettingStartedGuide(view) {
+  var modal = new obsidian.Modal(view.app);
+  modal.modalEl.addClass('rw-feature-guide-modal');
+  modal.titleEl.setText('Relation Weaver · 新手入门');
+  var body = modal.contentEl;
+  body.createEl('p',{text:'先建立小说项目，再确认 Markdown 文件存放位置，最后录入人物、关系和故事事件。',cls:'rw-guide-intro'});
+  var sections = [
+    ['一、新开一本小说','打开插件设置 → 小说项目管理 → 新建小说项目，输入小说名称并创建。创建后在“当前小说”下拉框确认选中它。每本小说使用独立设置和数据空间；切换项目不会把两本小说的数据合并。'],
+    ['二、人物 Markdown 放在哪里','打开插件设置 → 实体数据文件夹，填写 Vault 内的文件夹路径，例如“我的小说/人物”。人物档案笔记放在这个文件夹内；也可以在人物档案模块使用“添加人物”创建。实体索引文件名默认是“人物索引.md”，它是索引文件，不是每个人物各自的档案。'],
+    ['三、关系与阵营 Markdown 放在哪里','插件设置 → 关系与阵营数据文件夹可单独指定位置；留空时沿用实体数据文件夹。下面的“关系与阵营文件名”默认是“关系与阵营.md”。不同小说项目分别保存这些设置。'],
+    ['四、时间线 Markdown 放在哪里','插件设置 → 世界线与 Markdown 文件管理，可查看和管理每条世界线的时间线 MD 与变更记录 MD；原始世界线也可通过“时间线数据文件夹 / 时间线文件名”设置默认位置。'],
+    ['五、章节正文在哪里设置','插件设置 → 章节正文文件夹，填写正文所在目录。之后到时间线 → 章节库与故事时间扫描和管理章节。'],
+    ['六、开始录入内容','先创建人物档案，再建立人物关系和组织；随后建立故事大纲、时间线事件，并按需要把事件关联到章节。其他功能的具体步骤可在对应页面点击顶部“？”查看。']
+  ];
+  sections.forEach(function(item){ body.createEl('h4',{text:item[0]}); body.createEl('p',{text:item[1],cls:'rw-guide-paragraph'}); });
+  var footer=body.createEl('div',{cls:'rw-guide-footer'});
+  var settingsBtn=footer.createEl('button',{text:'打开插件设置'});settingsBtn.addEventListener('click',function(){modal.close();view.app.setting.open();view.app.setting.openTabById(view.plugin.manifest.id);});
+  var close=footer.createEl('button',{text:'关闭',cls:'mod-cta'});close.addEventListener('click',function(){modal.close();});
+  modal.open();
+}
+
 function getViewTitle(plugin) {
     var title = plugin.settings.viewTitle;
     if (title && title.trim()) return title.trim();
@@ -4578,6 +4799,121 @@ function getVisibleTabs(plugin) {
     }).map(function(t) {
         return { id: t.id, label: getTabDisplayLabel(plugin, t.id), desc: t.desc, alwaysShow: t.alwaysShow };
     });
+}
+
+// 3.72.0：统一导航分组。这里只调整入口归属，不改变各模块自身的渲染与数据逻辑。
+var RW_NAVIGATION_GROUPS = [
+    { id: 'people', title: '人物管理', icon: '👤', items: ['chars', 'lifecycle', 'intimacy', 'heatmap'] },
+    { id: 'relations', title: '关系与组织', icon: '🔗', items: ['relations', 'factions', 'world'] },
+    { id: 'story', title: '故事结构', icon: '📚', items: ['outline', 'structureMap', 'chapterStatus', 'plots'] },
+    { id: 'time', title: '时间与世界线', icon: '📅', items: ['timeline', 'continuity'] },
+    { id: 'visual', title: '图谱与分析', icon: '🕸️', items: ['graph', 'statistics', 'dashboard'] },
+    { id: 'tools', title: '搜索与数据工具', icon: '🧰', items: ['search', 'importexport'] }
+];
+
+function getNavigationGroups(plugin) {
+    var visible = getVisibleTabs(plugin);
+    var byId = Object.create(null);
+    visible.forEach(function (tab) { byId[tab.id] = tab; });
+    var used = Object.create(null);
+    var groups = RW_NAVIGATION_GROUPS.map(function (group) {
+        var items = group.items.map(function (id) { return byId[id]; }).filter(Boolean);
+        items.forEach(function (item) { used[item.id] = true; });
+        return { id: group.id, title: group.title, icon: group.icon, items: items };
+    }).filter(function (group) { return group.items.length > 0; });
+    var leftovers = visible.filter(function (tab) { return !used[tab.id] && tab.id !== 'desk'; });
+    if (leftovers.length) groups.push({ id: 'other', title: '其他功能', icon: '⋯', items: leftovers });
+    return { home: byId.desk || { id: 'desk', label: '创作工作台', desc: '项目总览与快捷入口' }, groups: groups };
+}
+
+function renderNavigationSidebar(view, shell) {
+    var self = view;
+    var model = getNavigationGroups(view.plugin);
+    shell.classList.add('rw-navigation-shell');
+    var nav = shell.createEl('aside', { cls: 'rw-navigation-sidebar' });
+    var rail = nav.createEl('div', { cls: 'rw-navigation-rail' });
+    var home = rail.createEl('button', { cls: 'rw-navigation-rail-button rw-navigation-home' });
+    home.type = 'button'; home.classList.toggle('is-active', self.tab === 'desk');
+    home.createEl('span', { text: '⌂', cls: 'rw-navigation-icon' });
+    home.title = '创作工作台 · 项目总览与全部功能';
+    home.setAttribute('aria-label', home.title);
+    home.addEventListener('click', function () {
+        self._rwNavOpenGroup = null; self._rwNavQuery = '';
+        self.tab = 'desk'; self.searchText = ''; self.selectedTag = ''; self.render();
+    });
+    var divider = rail.createEl('div', { cls: 'rw-navigation-rail-divider' });
+    model.groups.forEach(function (group) {
+        var button = rail.createEl('button', { cls: 'rw-navigation-rail-button rw-navigation-group-button' });
+        button.type = 'button';
+        var active = group.items.some(function (item) { return item.id === self.tab; });
+        button.classList.toggle('is-active', active);
+        button.classList.toggle('is-open', self._rwNavOpenGroup === group.id);
+        button.createEl('span', { text: group.icon, cls: 'rw-navigation-icon' });
+        button.title = group.title + ' · ' + group.items.length + ' 项功能';
+        button.setAttribute('aria-label', button.title);
+        button.setAttribute('aria-expanded', self._rwNavOpenGroup === group.id ? 'true' : 'false');
+        button.addEventListener('click', function () {
+            self._rwNavOpenGroup = self._rwNavOpenGroup === group.id ? null : group.id;
+            self._rwNavQuery = '';
+            self.render();
+        });
+    });
+    var help = rail.createEl('button', { cls: 'rw-navigation-rail-button rw-navigation-help' });
+    help.type = 'button'; help.createEl('span', { text: '?', cls: 'rw-navigation-icon' });
+    help.title = '功能发现：打开分类菜单，搜索功能名称'; help.setAttribute('aria-label', help.title);
+    help.addEventListener('click', function () { self._rwNavOpenGroup = 'all'; self._rwNavQuery = ''; self.render(); });
+
+    if (self._rwNavOpenGroup) {
+        var panel = nav.createEl('div', { cls: 'rw-navigation-flyout' });
+        var selectedGroup = model.groups.find(function (g) { return g.id === self._rwNavOpenGroup; });
+        var allItems = model.groups.reduce(function (arr, g) { return arr.concat(g.items.map(function (item) { return { item: item, group: g }; })); }, []);
+        panel.createEl('div', { text: self._rwNavOpenGroup === 'all' ? '功能搜索' : (selectedGroup ? selectedGroup.title : '功能导航'), cls: 'rw-navigation-flyout-title' });
+        var search = panel.createEl('input', { cls: 'rw-navigation-search', attr: { type: 'search', placeholder: '搜索功能，例如：生命周期、伏笔、分支…', 'aria-label': '搜索插件功能' } });
+        search.value = self._rwNavQuery || '';
+        var results = panel.createEl('div', { cls: 'rw-navigation-flyout-results' });
+        function drawResults() {
+            results.empty();
+            var q = (search.value || '').trim().toLowerCase();
+            self._rwNavQuery = search.value || '';
+            var candidates = allItems.filter(function (entry) {
+                if (self._rwNavOpenGroup !== 'all' && selectedGroup && entry.group.id !== selectedGroup.id) return false;
+                return !q || (entry.item.label + ' ' + (entry.item.desc || '') + ' ' + entry.group.title).toLowerCase().indexOf(q) >= 0;
+            });
+            if (!candidates.length) { results.createEl('div', { text: '没有找到匹配功能。试试更短的关键词。', cls: 'rw-navigation-no-results' }); return; }
+            var lastGroup = '';
+            candidates.forEach(function (entry) {
+                if ((self._rwNavOpenGroup === 'all' || q) && lastGroup !== entry.group.id) {
+                    results.createEl('div', { text: entry.group.title, cls: 'rw-navigation-result-group' });
+                    lastGroup = entry.group.id;
+                }
+                var row = results.createEl('button', { cls: 'rw-navigation-result' });
+                row.type = 'button'; row.createEl('span', { text: getNavigationItemIcon(entry.item.id), cls: 'rw-navigation-result-icon' });
+                var copy = row.createEl('span', { cls: 'rw-navigation-result-copy' });
+                copy.createEl('strong', { text: entry.item.label });
+                copy.createEl('small', { text: entry.item.desc || entry.group.title });
+                if (entry.item.id === self.tab) row.classList.add('is-current');
+                row.addEventListener('click', function () {
+                    self._rwRecentTabs = (self._rwRecentTabs || []).filter(function (id) { return id !== entry.item.id; });
+                    self._rwRecentTabs.unshift(entry.item.id); self._rwRecentTabs = self._rwRecentTabs.slice(0, 5);
+                    self._rwNavOpenGroup = null; self._rwNavQuery = '';
+                    self.tab = entry.item.id; self.searchText = ''; self.selectedTag = ''; self.render();
+                });
+            });
+        }
+        search.addEventListener('input', drawResults);
+        drawResults();
+        var foot = panel.createEl('div', { cls: 'rw-navigation-flyout-foot' });
+        foot.createEl('span', { text: '输入关键词，快速定位已启用的功能。' });
+        var close = foot.createEl('button', { text: '关闭' }); close.type = 'button';
+        close.addEventListener('click', function () { self._rwNavOpenGroup = null; self._rwNavQuery = ''; self.render(); });
+        // 不自动聚焦搜索框，避免弹出时出现刺眼的主题焦点描边；用户点击即可输入。
+    }
+    return nav;
+}
+
+function getNavigationItemIcon(id) {
+    var icons = { chars: '👤', relations: '🔗', intimacy: '💗', lifecycle: '⏳', heatmap: '🔥', factions: '🏛️', world: '🌍', outline: '🧭', chapterStatus: '🗂️', plots: '🧵', timeline: '📅', continuity: '🛡️', graph: '🕸️', statistics: '📈', dashboard: '📊', search: '🔍', importexport: '💾' };
+    return icons[id] || '•';
 }
 
 function ensureValidTab(view) {
@@ -6401,8 +6737,14 @@ function getCharLifecycle(view, char) {
         String(field || '').split(',').forEach(function(name){ name = name.trim(); if (name && firstAppearFields.indexOf(name) < 0) firstAppearFields.push(name); });
     });
     var firstAppear = view.getFieldValue(char, firstAppearFields);
-    var firstAppearChapter = rwResolveChapterRecord(settings, firstAppear);
-    var firstAppearStoryTime = rwResolveStoryTimeReference(settings, firstAppear);
+    var firstAppearIsAuto = !firstAppear;
+    var bodyFirstAppearMap = getChapterFirstAppearMap(view);
+    var bodyFirstAppear = bodyFirstAppearMap[char.name] || null;
+    // 人物档案中的人工设定优先；自动推导时只采用可确定的单一故事时间，绝不把章节标题/多段时间冒充年份。
+    if (firstAppearIsAuto && bodyFirstAppear) firstAppear = bodyFirstAppear.location;
+    var firstAppearChapter = rwResolveChapterRecord(settings, firstAppear) || (bodyFirstAppear && bodyFirstAppear.chapter) || null;
+    var firstAppearStoryTime = firstAppearIsAuto ? (bodyFirstAppear && !bodyFirstAppear.timeAmbiguous ? (bodyFirstAppear.storyTime || '') : '') : rwResolveStoryTimeReference(settings, firstAppear);
+    if (!firstAppearStoryTime && !firstAppearIsAuto && bodyFirstAppear && !bodyFirstAppear.timeAmbiguous) firstAppearStoryTime = bodyFirstAppear.storyTime || '';
     var firstAppearParsed = parseHistoricalDate(firstAppearStoryTime);
     // 如果时间线章节库尚未为该章设置故事时间，不把章节序号伪装成生命年份节点。
     if (firstAppearParsed && firstAppearParsed.era === 'chapter') firstAppearParsed = null;
@@ -6422,6 +6764,7 @@ function getCharLifecycle(view, char) {
         firstAppearChapter: firstAppearChapter,
         firstAppearChapterLabel: firstAppearChapterLabel,
         firstAppearReference: firstAppear,
+        firstAppearSentence: bodyFirstAppear ? bodyFirstAppear.firstSentence : '',
         birthParsed: parseHistoricalDate(birth),
         deathParsed: parseHistoricalDate(death),
         firstAppearParsed: firstAppearParsed,
@@ -6497,6 +6840,13 @@ var MyView = /** @class */ (function (_super) {
         },
         set: function (next) {
             next = String(next || getHomeTab(this.plugin));
+            // 切换模块前保存当前滚动位置，返回时恢复，避免每次都从页面顶部重新寻找。
+            if ((this._tab || '') && this._tab !== next && !this._rwRenderingFloatWindow) {
+                var scrollRoot = this.contentEl && this.contentEl.querySelector ? this.contentEl.querySelector('.rw-navigation-main > .my-char-view-content') : null;
+                if (scrollRoot) { this._rwTabScrollPositions = this._rwTabScrollPositions || Object.create(null); this._rwTabScrollPositions[this._tab] = scrollRoot.scrollTop || 0; }
+            }
+            // 从「正在写作」切换到任何功能页时，提供一键直返入口，不要求用户逐级回退。
+            if ((this._tab || '') === 'writing' && next !== 'writing' && !this._suppressTabHistory) this._returnToWritingTab = true;
             if (this._rwAppFloatActiveId && !this._rwRenderingFloatWindow && this._rwAppFloatLayer) {
                 var activeWindow = rwFindAppFloatWindow(this, this._rwAppFloatActiveId);
                 if (activeWindow) { activeWindow.tab = next; return; }
@@ -6652,9 +7002,9 @@ var MyView = /** @class */ (function (_super) {
         });
         var sceneSelect = toolbar.createEl('select', { cls: 'rw-app-float-scene-select', attr: { 'aria-label': '布局预设' } });
         sceneSelect.title = '快速打开常用模块组合';
-        [['','预设'],['people','人物'],['history','编年'],['faction','势力'],['chapter','章节']].forEach(function (x) { sceneSelect.createEl('option', { text: x[1], value: x[0] }); });
+        [['','预设'],['writing','写作'],['people','人物'],['history','编年'],['faction','势力'],['chapter','章节']].forEach(function (x) { sceneSelect.createEl('option', { text: x[1], value: x[0] }); });
         sceneSelect.addEventListener('change', function () {
-            var scenes = { people: ['chars','graph'], history: ['timeline','lifecycle'], faction: ['factions','graph'], chapter: ['chapterStatus','continuity'] };
+            var scenes = { writing: ['writing','continuity'], people: ['chars','graph'], history: ['timeline','lifecycle'], faction: ['factions','graph'], chapter: ['chapterStatus','continuity'] };
             var pair = scenes[sceneSelect.value]; if (!pair) return;
             var state = rwGetAppFloatState(view);
             pair.forEach(function (tab, i) { rwOpenAppFloatWindow(view, tab, { x: 70 + i * 390, y: 86 + i * 46, w: 590, h: 650 }); });
@@ -6947,12 +7297,12 @@ var MyView = /** @class */ (function (_super) {
         var self = this;
         this._activeChapterFile = this.app.workspace.getActiveFile ? this.app.workspace.getActiveFile() : null;
         this.registerEvent(this.app.workspace.on('file-open', function (opened) {
-            if (opened && opened.extension === 'md') { self._activeChapterFile = opened; if (self.tab === 'chapterStatus') self.render(); }
+            if (opened && opened.extension === 'md') { self._activeChapterFile = opened; if (self.tab === 'chapterStatus' || self.tab === 'writing') self.render(); }
         }));
         this.registerEvent(this.app.workspace.on('active-leaf-change', function () {
             var active = self.app.workspace.getActiveFile ? self.app.workspace.getActiveFile() : null;
             if (active && active.extension === 'md') self._activeChapterFile = active;
-            if (self.tab === 'chapterStatus') self.render();
+            if (self.tab === 'chapterStatus' || self.tab === 'writing') self.render();
         }));
         this.contentEl.empty();
         this.contentEl.addClass('my-char-view-root');
@@ -7143,6 +7493,15 @@ var MyView = /** @class */ (function (_super) {
         backBtn.title = '返回上一页'; backBtn.setAttribute('aria-label','返回上一页');
         backBtn.disabled = !(this._tabHistory && this._tabHistory.length);
         backBtn.addEventListener('click', function(){ self.goBack(); });
+        if (this._returnToWritingTab && this.tab !== 'writing') {
+            var returnWritingBtn = compactHeader.createEl('button', { text: '↩ 正在写作', cls: 'my-char-btn-ghost my-char-btn-sm rw-return-writing-button' });
+            returnWritingBtn.title = '直接返回正在写作，不必逐级回退';
+            returnWritingBtn.addEventListener('click', function () {
+                self._returnToWritingTab = false;
+                self._suppressTabHistory = true; self._tab = 'writing'; self._suppressTabHistory = false;
+                self.render();
+            });
+        }
         var homeBtn = compactHeader.createEl('button', { text: '⌂', cls: 'rw-home-button' });
         homeBtn.title = '返回创作工作台';
         homeBtn.setAttribute('aria-label', '返回创作工作台');
@@ -7154,6 +7513,9 @@ var MyView = /** @class */ (function (_super) {
             self.render();
         });
         compactHeader.createEl('div', { text: self.tab === getHomeTab(self.plugin) ? '创作工作台' : ((currentTabMeta && currentTabMeta.label) || '工作区'), cls: 'rw-current-module' });
+        var guideBtn = compactHeader.createEl('button', { text: '?', cls: 'rw-guide-trigger' });
+        guideBtn.type = 'button'; guideBtn.title = '查看当前功能的详细使用说明'; guideBtn.setAttribute('aria-label', guideBtn.title);
+        guideBtn.addEventListener('click', function(){ if (self.tab === 'desk') rwOpenGettingStartedGuide(self); else rwOpenFeatureGuide(self, self.tab); });
         var appFloatBtn = compactHeader.createEl('button', { text: '浮', cls: 'rw-refresh-button rw-app-float-launch' });
         appFloatBtn.title = '打开整个 Obsidian 应用范围内的自由工作台';
         appFloatBtn.setAttribute('aria-label','浮动工作台');
@@ -7168,8 +7530,8 @@ var MyView = /** @class */ (function (_super) {
             modeSelect.value = this._workspaceLayoutMode || 'fixed';
             modeSelect.addEventListener('change',function(){self._workspaceLayoutMode=modeSelect.value;rwSaveWorkbenchLayout(self);self.render();});
             var sceneSelect = compactHeader.createEl('select', { cls: 'my-char-select rw-workspace-scene-select' });
-            [['','布局预设'],['people','人物创作'],['history','历史编年'],['faction','势力创作'],['chapter','章节写作']].forEach(function(x){sceneSelect.createEl('option',{text:x[1],value:x[0]});});
-            sceneSelect.addEventListener('change',function(){var scenes={people:['chars','graph'],history:['timeline','lifecycle'],faction:['factions','graph'],chapter:['chapterStatus','continuity']};var pair=scenes[sceneSelect.value];if(!pair)return;self._suppressTabHistory=true;self._tab=pair[0];self._suppressTabHistory=false;self._workspaceRightTab=pair[1];self._workspaceSplit=true;rwSaveWorkbenchLayout(self);self.render();});
+            [['','布局预设'],['writing','正在写作'],['people','人物创作'],['history','历史编年'],['faction','势力创作'],['chapter','章节情况']].forEach(function(x){sceneSelect.createEl('option',{text:x[1],value:x[0]});});
+            sceneSelect.addEventListener('change',function(){var scenes={writing:['writing','continuity'],people:['chars','graph'],history:['timeline','lifecycle'],faction:['factions','graph'],chapter:['chapterStatus','continuity']};var pair=scenes[sceneSelect.value];if(!pair)return;self._suppressTabHistory=true;self._tab=pair[0];self._suppressTabHistory=false;self._workspaceRightTab=pair[1];self._workspaceSplit=true;rwSaveWorkbenchLayout(self);self.render();});
             var ratio = compactHeader.createEl('input',{attr:{type:'range',min:'30',max:'70',value:String(this._workspaceSplitRatio||50),'aria-label':'调整左右工作区宽度'},cls:'rw-workspace-width-range'});
             ratio.title='调整固定工作区宽度';ratio.addEventListener('input',function(){self._workspaceSplitRatio=parseInt(ratio.value,10)||50;var el=self.contentEl.querySelector('.rw-workspace-split');if(el)el.style.gridTemplateColumns='minmax(0,'+self._workspaceSplitRatio+'fr) minmax(0,'+(100-self._workspaceSplitRatio)+'fr)';rwSaveWorkbenchLayout(self);});
             var resetLayoutBtn=compactHeader.createEl('button',{text:'恢复默认',cls:'my-char-btn-ghost my-char-btn-xs'});resetLayoutBtn.title='恢复双工作区默认布局与窗口位置';resetLayoutBtn.addEventListener('click',function(){self._workspaceLayoutMode='fixed';self._workspaceSplitRatio=50;self._workspaceWindowState={};rwSaveWorkbenchLayout(self);self.render();});
@@ -7224,7 +7586,11 @@ var MyView = /** @class */ (function (_super) {
         });
         if (globalWl) globalWlBar.createEl('small', { text: globalWl.type === 'branch' ? '分支世界线' : '独立世界线', cls: 'my-char-muted rw-global-worldline-type' });
 
-        var content = container.createEl('div', { cls: this._workspaceSplit ? 'my-char-view-content rw-workspace-split' : 'my-char-view-content' });
+        // 左侧分组导航只负责模块切换；模块页面仍由原有 renderCurrentTab 渲染。
+        var navigationShell = container.createEl('div', { cls: 'rw-navigation-shell' });
+        renderNavigationSidebar(this, navigationShell);
+        var mainArea = navigationShell.createEl('div', { cls: 'rw-navigation-main' });
+        var content = mainArea.createEl('div', { cls: this._workspaceSplit ? 'my-char-view-content rw-workspace-split' : 'my-char-view-content' });
         if (this._workspaceSplit && !needsEmptyStateGuide(this)) {
             content.classList.add('rw-workspace-layout-' + (this._workspaceLayoutMode || 'fixed'));
             content.style.position = 'relative'; content.style.minHeight = this._workspaceLayoutMode === 'fixed' ? '' : '720px';
@@ -7279,6 +7645,18 @@ var MyView = /** @class */ (function (_super) {
         }
                 this.updateCharFloatPanel();
         this._rendering = false;
+        if (!this._workspaceSplit) {
+            var restoreTab = this.tab;
+            var restoreTop = this._rwTabScrollPositions && Number(this._rwTabScrollPositions[restoreTab]);
+            if (restoreTop > 0) {
+                var restoreView = this;
+                window.setTimeout(function () {
+                    if (restoreView.tab !== restoreTab || !restoreView.contentEl) return;
+                    var scrollRoot = restoreView.contentEl.querySelector('.rw-navigation-main > .my-char-view-content');
+                    if (scrollRoot) scrollRoot.scrollTop = restoreTop;
+                }, 40);
+            }
+        }
     };
 
     MyView.prototype.renderEmptyStateGuide = function (container) {
@@ -7586,14 +7964,20 @@ var MyView = /** @class */ (function (_super) {
             (async function () {
                 try {
                     var body = await self.app.vault.cachedRead(file);
-                    var scanned = (self.chars || []).filter(function (c) {
-                        var n = String(c.name || '').trim();
-                        return n.length >= 2 && body.indexOf(n) >= 0;
-                    }).map(function (c) { return c.name; });
-                    scanned.sort();
+                    var mentionIndex = rwScanChapterCharacterMentions(body, self.chars || []);
+                    var scanned = mentionIndex.mentions;
+                    var firstSentences = mentionIndex.firstMentionSentences;
                     var previous = (chapterRecord.mentions || []).slice().sort();
-                    if (JSON.stringify(scanned) !== JSON.stringify(previous)) {
+                    var sentenceChanged = JSON.stringify(firstSentences) !== JSON.stringify(chapterRecord.firstMentionSentences || {});
+                    var aliasChanged = JSON.stringify(mentionIndex.mentionAliases) !== JSON.stringify(chapterRecord.mentionAliases || {});
+                    var signature = rwGetCharacterMentionSignature(self.chars || []);
+                    var sourceMtime = file.stat && Number(file.stat.mtime || 0) || 0;
+                    if (JSON.stringify(scanned) !== JSON.stringify(previous) || sentenceChanged || aliasChanged || chapterRecord.mentionSignature !== signature || Number(chapterRecord.sourceMtime || 0) !== sourceMtime) {
                         chapterRecord.mentions = scanned;
+                        chapterRecord.firstMentionSentences = firstSentences;
+                        chapterRecord.mentionAliases = mentionIndex.mentionAliases;
+                        chapterRecord.mentionSignature = signature;
+                        chapterRecord.sourceMtime = sourceMtime;
                         await self.plugin.saveSettings();
                         self.render();
                     }
@@ -7631,6 +8015,221 @@ var MyView = /** @class */ (function (_super) {
 
 
 
+    // 3.74.2：写作现场关系分层与资料折叠。复用章节情况的既有数据汇总，并补充人物关系与前文出场回顾。
+    // 不创建第二份人物/关系/事件数据；所有内容均来自当前项目、世界线和章节库。
+    MyView.prototype.renderWritingTab = function (container) {
+        var self = this;
+        container.empty();
+        container.classList.add('my-char-scroll-section', 'rw-writing-view');
+        var file = this._activeChapterFile || (this.app.workspace.getActiveFile ? this.app.workspace.getActiveFile() : null);
+        var hero = container.createEl('div', { cls: 'rw-module-hero rw-writing-hero' });
+        hero.createEl('div', { text: 'WRITING DESK', cls: 'rw-module-eyebrow' });
+        hero.createEl('h3', { text: '正在写作', cls: 'my-char-section-title' });
+        hero.createEl('p', { text: '围绕当前正文查看写作所需的上下文。这里不要求重复录入资料，人物、关系、事件和伏笔均从现有模块读取。', cls: 'my-char-muted' });
+        if (!file || file.extension !== 'md') {
+            container.createEl('div', { text: '请先在 Obsidian 编辑区打开正在写作的章节 Markdown。打开正文后，这里会自动汇总本章资料。', cls: 'my-char-view-empty' });
+            return;
+        }
+        var path = file.path;
+        var basename = file.basename || path.split('/').pop().replace(/\.md$/i, '');
+        var library = this.plugin.settings.chapterLibrary || (this.plugin.settings.chapterLibrary = { folder: '', chapters: [] });
+        if (!Array.isArray(library.chapters)) library.chapters = [];
+        var chapter = library.chapters.find(function (item) { return item.path === path; }) || null;
+        var folder = String(library.folder || '').replace(/^\/+|\/+$/g, '');
+        if (!chapter && folder && path.indexOf(folder + '/') === 0) {
+            chapter = { path: path, name: basename, storyTime: '', chapterNumber: rwExtractChapterNumber(basename), mentions: [] };
+            library.chapters.push(chapter);
+        }
+        var names = (chapter && Array.isArray(chapter.mentions) ? chapter.mentions : []).filter(Boolean);
+        // 写作现场采用聚焦切换：常用资料一键切换，不必在长页面里反复滚动。
+        var sectionNav = container.createEl('nav', { cls: 'rw-writing-section-nav', attr: { 'aria-label': '正在写作快速切换' } });
+        sectionNav.createEl('span', { text: '快速查看', cls: 'rw-writing-section-nav-label' });
+        var writingFocusModes = [
+            ['chapter', '本章'], ['history', '前文回顾'], ['events', '相关事件'],
+            ['details', '完整资料'], ['all', '全部展开']
+        ];
+        var writingFocusButtons = [];
+        function applyWritingFocus(mode) {
+            self._rwWritingFocus = mode || 'chapter';
+            var map = { chapter: ['people', 'relations'], history: ['history'], events: ['events'], details: ['details'], all: ['people', 'relations', 'history', 'events', 'details'] };
+            var visible = map[self._rwWritingFocus] || map.chapter;
+            container.querySelectorAll('[data-rw-writing-section]').forEach(function (node) {
+                node.style.display = visible.indexOf(node.getAttribute('data-rw-writing-section')) >= 0 ? '' : 'none';
+            });
+            writingFocusButtons.forEach(function (entry) { entry.button.classList.toggle('is-active', entry.mode === self._rwWritingFocus); });
+        }
+        writingFocusModes.forEach(function (item) {
+            var jump = sectionNav.createEl('button', { text: item[1], cls: 'rw-writing-section-jump' });
+            jump.type = 'button';
+            writingFocusButtons.push({ mode: item[0], button: jump });
+            jump.addEventListener('click', function () {
+                applyWritingFocus(item[0]);
+                if (item[0] === 'details') { var full = container.querySelector('#rw-writing-full-details'); if (full) full.open = true; }
+                container.scrollTop = 0;
+            });
+        });
+        var characterContext = container.createEl('section', { cls: 'rw-chapter-status-section rw-writing-character-context' });
+        characterContext.id = 'rw-writing-people';
+        characterContext.setAttribute('data-rw-writing-section', 'people');
+        characterContext.createEl('h4', { text: '🧭 本章人物状态速查' });
+        if (!names.length) characterContext.createEl('p', { text: '暂未识别本章人物。章节正文扫描完成后，这里会列出人物档案与生命周期入口。', cls: 'my-char-muted' });
+        names.forEach(function (name) {
+            var char = (self.chars || []).find(function (item) { return item.name === name; });
+            var fields = char && char.fields || {};
+            var stateText = [fields['状态'] || fields['当前状态'], fields['身份'] || fields['类型'], fields['阵营']].filter(function (value, index, arr) { return value && arr.indexOf(value) === index; }).join(' · ');
+            var row = characterContext.createEl('div', { cls: 'rw-chapter-entity-row rw-writing-character-row' });
+            var info = row.createEl('div');
+            info.createEl('strong', { text: name });
+            info.createEl('div', { text: stateText || '档案暂无状态、身份或阵营摘要；可进入人物档案查看完整资料。', cls: 'my-char-muted' });
+            var profile = row.createEl('button', { text: '人物档案', cls: 'my-char-btn-ghost my-char-btn-sm' });
+            profile.addEventListener('click', function () { if (char) self.showCharDetail(char); else { self.tab = 'chars'; self.render(); } });
+            var life = row.createEl('button', { text: '生命周期', cls: 'my-char-btn-ghost my-char-btn-sm' });
+            life.addEventListener('click', function () { self._returnToWritingTab = true; self._pendingFocusCharacter = name; self._lifecycleMode = 'life'; self.lifecycleOnlyDated = false; self.tab = 'lifecycle'; self.render(); });
+        });
+        var quick = container.createEl('div', { cls: 'rw-writing-quick-actions' });
+        [
+            ['章节资料', 'chapterStatus'], ['时间线', 'timeline'], ['故事逻辑检查', 'continuity'], ['故事大纲', 'outline']
+        ].forEach(function (item) {
+            var button = quick.createEl('button', { text: item[0], cls: 'my-char-btn-ghost my-char-btn-sm' });
+            button.addEventListener('click', function () { self._returnToWritingTab = true; self.tab = item[1]; self.render(); });
+        });
+        var context = container.createEl('section', { cls: 'rw-chapter-status-section rw-writing-context' });
+        context.id = 'rw-writing-relations';
+        context.setAttribute('data-rw-writing-section', 'relations');
+        context.createEl('h4', { text: '👥 本章人物关系速查' });
+        context.createEl('p', { text: '默认只显示本章人物彼此之间的关系；人物与本章以外角色的关系收纳在展开栏中，需要时再查看。', cls: 'my-char-muted' });
+        var rels = (this.relations || []).filter(function (rel) {
+            return names.indexOf(rel.charA) >= 0 || names.indexOf(rel.charB) >= 0;
+        });
+        var seenRelations = Object.create(null);
+        rels = rels.filter(function (rel) {
+            var key = [rel.charA, rel.charB].sort().join('|') + '|' + String(rel.type || '');
+            if (seenRelations[key]) return false;
+            seenRelations[key] = true;
+            return true;
+        });
+        function renderWritingRelation(parent, rel) {
+            var row = parent.createEl('div', { cls: 'rw-chapter-entity-row rw-writing-relation-row' });
+            var line = row.createEl('div');
+            line.createEl('strong', { text: rel.charA + ' — ' + (rel.type || '关系') + ' — ' + rel.charB });
+            var detail = [rel.desc, rel.startTime ? '开始：' + rel.startTime : '', rel.endTime ? '结束：' + rel.endTime : ''].filter(Boolean).join(' · ');
+            if (detail && detail.length > 90) {
+                var detailFold = line.createEl('details', { cls: 'rw-writing-inline-detail' });
+                detailFold.createEl('summary', { text: '展开关系说明' });
+                detailFold.createEl('div', { text: detail, cls: 'my-char-muted' });
+            } else if (detail) line.createEl('div', { text: detail, cls: 'my-char-muted' });
+            var button = row.createEl('button', { text: '查看关系', cls: 'my-char-btn-ghost my-char-btn-sm' });
+            button.addEventListener('click', function () { self._returnToWritingTab = true; self._pendingFocusRelation = { charA: rel.charA, charB: rel.charB, type: rel.type || '' }; self.relationViewMode = 'list'; self.relationFilterType = 'all'; self.relationFilterCategory = 'all'; self.relationFilterIntimacy = 'all'; self.tab = 'relations'; self.render(); });
+        }
+        if (!names.length) context.createEl('p', { text: '尚未识别本章人物。请确认章节正文文件夹已配置，并等待章节人物出场索引建立。', cls: 'my-char-muted' });
+        else if (!rels.length) context.createEl('p', { text: '本章人物目前没有可展示的关系记录。', cls: 'my-char-muted' });
+        else {
+            var chapterRelations = rels.filter(function (rel) { return names.indexOf(rel.charA) >= 0 && names.indexOf(rel.charB) >= 0; });
+            var peripheralRelations = rels.filter(function (rel) { return !(names.indexOf(rel.charA) >= 0 && names.indexOf(rel.charB) >= 0); });
+            if (chapterRelations.length) {
+                chapterRelations.slice(0, 8).forEach(function (rel) { renderWritingRelation(context, rel); });
+                if (chapterRelations.length > 8) {
+                    var moreCore = context.createEl('details', { cls: 'rw-writing-disclosure' });
+                    moreCore.createEl('summary', { text: '展开另外 ' + (chapterRelations.length - 8) + ' 条本章人物关系' });
+                    chapterRelations.slice(8).forEach(function (rel) { renderWritingRelation(moreCore, rel); });
+                }
+            } else context.createEl('p', { text: '本章人物之间暂时没有直接关系记录。', cls: 'my-char-muted' });
+            if (peripheralRelations.length) {
+                var extra = context.createEl('details', { cls: 'rw-writing-disclosure rw-writing-extra-relations' });
+                extra.createEl('summary', { text: '展开本章人物与其他角色的关系（' + peripheralRelations.length + '）' });
+                var byPerson = Object.create(null);
+                peripheralRelations.forEach(function (rel) {
+                    [rel.charA, rel.charB].forEach(function (person) {
+                        if (names.indexOf(person) >= 0) {
+                            if (!byPerson[person]) byPerson[person] = [];
+                            if (byPerson[person].indexOf(rel) < 0) byPerson[person].push(rel);
+                        }
+                    });
+                });
+                Object.keys(byPerson).forEach(function (person) {
+                    var group = extra.createEl('details', { cls: 'rw-writing-person-relations' });
+                    group.createEl('summary', { text: person + ' · ' + byPerson[person].length + ' 条' });
+                    byPerson[person].forEach(function (rel) { renderWritingRelation(group, rel); });
+                });
+            }
+        }
+
+        var history = container.createEl('section', { cls: 'rw-chapter-status-section rw-writing-history' });
+        history.id = 'rw-writing-history';
+        history.setAttribute('data-rw-writing-section', 'history');
+        history.createEl('h4', { text: '🕰️ 人物前文出场回顾' });
+        var writingCutoff = String(chapter && chapter.storyTime || self.plugin.settings.currentTimePoint || '').trim();
+        var writingCutoffParsed = writingCutoff ? parseHistoricalDate(writingCutoff) : null;
+        if (!names.length) history.createEl('p', { text: '建立本章人物出场索引后，这里会列出人物此前出现过的章节。', cls: 'my-char-muted' });
+        else if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) history.createEl('p', { text: '请先为本章设置故事时间，才能安全地区分前文与后续章节，避免提前看到未来剧情。', cls: 'my-char-muted' });
+        names.forEach(function (name) {
+            if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) return;
+            var entries = rwGetChapterAppearanceEntries(self.plugin.settings, name, writingCutoff, true)
+                .filter(function (entry) { return entry.chapter && entry.chapter.path !== path && entry.sortValue != null && entry.sortValue < writingCutoffParsed.sortValue; })
+                .sort(function (a, b) { return (a.sortValue == null ? -Infinity : a.sortValue) - (b.sortValue == null ? -Infinity : b.sortValue); });
+            if (!entries.length) return;
+            var person = history.createEl('details', { cls: 'rw-writing-history-person rw-writing-disclosure' });
+            person.createEl('summary', { text: name + ' · 此前出现 ' + entries.length + ' 次（显示最近 3 次）' });
+            entries.slice(-3).reverse().forEach(function (entry) {
+                var row = person.createEl('div', { cls: 'rw-chapter-entity-row' });
+                var info = row.createEl('div');
+                info.createEl('span', { text: (entry.timeLabel || '时间未标注') + ' · ' + entry.title });
+                info.createEl('div', { text: entry.detail, cls: 'my-char-muted' });
+                var open = row.createEl('button', { text: '打开前文', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                open.addEventListener('click', function () {
+                    var target = self.app.vault.getAbstractFileByPath(entry.chapter.path);
+                    if (target) self.app.workspace.getLeaf(true).openFile(target);
+                });
+            });
+        });
+        if (names.length && writingCutoffParsed && writingCutoffParsed.sortValue != null && !names.some(function (name) { return rwGetChapterAppearanceEntries(self.plugin.settings, name, writingCutoff, true).some(function (entry) { return entry.chapter && entry.chapter.path !== path && entry.sortValue != null && entry.sortValue < writingCutoffParsed.sortValue; }); })) {
+            history.createEl('p', { text: '暂时没有可回顾的前文出场记录。请先扫描章节库，并确保此前章节已建立人物出场索引和故事时间。', cls: 'my-char-muted' });
+        }
+        var priorEvents = container.createEl('section', { cls: 'rw-chapter-status-section rw-writing-prior-events' });
+        priorEvents.id = 'rw-writing-prior-events';
+        priorEvents.setAttribute('data-rw-writing-section', 'events');
+        priorEvents.createEl('h4', { text: '📚 本章之前的相关事件' });
+        if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) {
+            priorEvents.createEl('p', { text: '设置本章故事时间后，才能按时间筛选前情事件，避免把后续剧情提前展示。', cls: 'my-char-muted' });
+        } else {
+            var prior = (self.timeline || []).map(function (evt) {
+                var rawTime = evt.storyYear || evt.chapterStoryTime || evt.year || '';
+                var parsed = rawTime ? parseHistoricalDate(rawTime) : null;
+                return { event: evt, parsed: parsed };
+            }).filter(function (item) {
+                if (!item.parsed || item.parsed.sortValue == null || item.parsed.sortValue >= writingCutoffParsed.sortValue) return false;
+                var haystack = [item.event.event, item.event.title, item.event.content, item.event.description, item.event.people, item.event.characters, item.event.character].join(' ');
+                return names.some(function (name) { return haystack.indexOf(name) >= 0; });
+            }).sort(function (a, b) { return a.parsed.sortValue - b.parsed.sortValue; });
+            if (!prior.length) priorEvents.createEl('p', { text: '没有找到早于本章时间、且涉及本章人物的时间线事件。', cls: 'my-char-muted' });
+            var visiblePrior = prior.slice(-3).reverse();
+            var hiddenPrior = prior.slice(0, Math.max(0, prior.length - 3)).reverse();
+            function renderPriorEvent(parent, item) {
+                var evt = item.event;
+                var row = parent.createEl('div', { cls: 'rw-chapter-entity-row rw-writing-prior-event-row' });
+                var info = row.createEl('div');
+                info.createEl('strong', { text: String(evt.storyYear || evt.chapterStoryTime || evt.year || '时间未标注') + ' · ' + String(evt.event || evt.title || '未命名事件') });
+                var meta = [evt.plotLine, evt.plotStatus, evt.description].filter(Boolean).join(' · ');
+                if (meta) info.createEl('div', { text: meta, cls: 'my-char-muted' });
+                var openEvent = row.createEl('button', { text: '查看事件', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                openEvent.addEventListener('click', function () { self.tab = 'timeline'; self._pendingFocusEvent = evt; self._pendingHighlightLineIndex = evt._lineIndex != null ? evt._lineIndex : null; self.render(); });
+            }
+            visiblePrior.forEach(function (item) { renderPriorEvent(priorEvents, item); });
+            if (hiddenPrior.length) {
+                var moreEvents = priorEvents.createEl('details', { cls: 'rw-writing-disclosure' });
+                moreEvents.createEl('summary', { text: '展开更早的 ' + hiddenPrior.length + ' 条相关事件' });
+                hiddenPrior.forEach(function (item) { renderPriorEvent(moreEvents, item); });
+            }
+        }
+        var current = container.createEl('details', { cls: 'rw-writing-chapter-details rw-writing-disclosure' });
+        current.id = 'rw-writing-full-details';
+        current.setAttribute('data-rw-writing-section', 'details');
+        current.createEl('summary', { text: '展开本章完整资料汇总（章节情况）' });
+        // 章节情况仍是原有的完整汇总视图；这里直接复用，不复制或改写其数据逻辑。
+        this.renderChapterStatusTab(current);
+        applyWritingFocus(self._rwWritingFocus || 'chapter');
+    };
+
     MyView.prototype.renderCurrentTab = function (container) {
         container.empty();
         var tabContent = container.createEl('div');
@@ -7639,6 +8238,7 @@ var MyView = /** @class */ (function (_super) {
 
         switch (this.tab) {
             case 'desk': this.renderDesk(tabContent); break;
+            case 'writing': this.renderWritingTab(tabContent); break;
             case 'intimacy': this.renderIntimacyHistoryTab(tabContent); break;
             case 'plots': this.renderPlotsTab(tabContent); break;
             case 'continuity': this.renderContinuityTab(tabContent); break;
@@ -7650,6 +8250,7 @@ var MyView = /** @class */ (function (_super) {
             case 'timeline': this.renderTimeline(tabContent); break;
             case 'lifecycle': this.renderLifecycle(tabContent); break;
             case 'statistics': this.renderStatistics(tabContent); break;
+            case 'structureMap': this.renderStructureMapTab(tabContent); break;
             case 'dashboard':
                 try { this.renderDashboard(tabContent); }
                 catch (dashboardError) { console.error('仪表盘渲染失败:', dashboardError); tabContent.createEl('div', { text: '仪表盘加载失败：' + (dashboardError && dashboardError.message ? dashboardError.message : String(dashboardError)) + '。请刷新数据后重试。', cls: 'my-char-view-empty' }); }
@@ -8119,6 +8720,18 @@ var MyView = /** @class */ (function (_super) {
     var timeValue = timeDisplay.createEl('span', { text: currentTimeStr || '（未设置）' });
     timeValue.className = 'my-char-time-value' + (currentTimeStr ? ' is-set' : '');
     var setTimeBtn = timeDisplay.createEl('button', { text: '⚙️ 设置' });
+    var insightBox=container.createEl('section',{cls:'rw-dashboard-insights'});
+    insightBox.createEl('div',{text:'创作关注点',cls:'rw-dashboard-insights-title'});
+    var insightItems=[];
+    if(notAppearedChars) insightItems.push({label:'尚未在时间线中出场的人物',count:notAppearedChars,target:'chars',desc:'检查是否为尚未登场的预留人物，或遗漏了事件关联。'});
+    if(isolatedChars) insightItems.push({label:'尚未建立人物关系的人物',count:isolatedChars,target:'relations',desc:'孤立不一定是错误，可确认是否符合故事设定。'});
+    var unredeemedDashboard=novelExt.getUnredeemedPlotLines(this.timeline,this.plugin.settings);
+    if(unredeemedDashboard.length) insightItems.push({label:'尚未回收的情节线',count:unredeemedDashboard.length,target:'timeline',desc:'查看各情节线最近一次记录，判断是否需要继续推进。'});
+    var dashboardWarnings=novelExt.validatePlotLines(this.timeline,this.plugin.settings);
+    if(dashboardWarnings.length) insightItems.push({label:'情节线逻辑提醒',count:dashboardWarnings.length,target:'plots',desc:'检查情节线节点顺序及回收状态。'});
+    if(!insightItems.length) insightBox.createEl('p',{text:'目前没有检测到上述关注项。仍建议结合正文人工核对。',cls:'my-char-muted'});
+    insightItems.forEach(function(x){var row=insightBox.createEl('button',{cls:'rw-dashboard-insight-row',attr:{type:'button'}});var main=row.createEl('span');main.createEl('strong',{text:x.label});main.createEl('small',{text:x.desc});row.createEl('span',{text:String(x.count),cls:'rw-dashboard-insight-count'});row.addEventListener('click',function(){self.tab=x.target;self.render();});});
+
     setTimeBtn.className = 'my-char-btn-ghost my-char-btn-xs';
     setTimeBtn.addEventListener('click', function() { self.app.setting.open(); self.app.setting.openTabById(self.plugin.manifest.id); });
 
@@ -8848,6 +9461,7 @@ var MyView = /** @class */ (function (_super) {
             var timePoint = this.plugin.settings.currentTimePoint;
             var beforeTimeCount = filteredRelations.length;
             filteredRelations = filteredRelations.filter(function(r) {
+                if (self._pendingFocusRelation && r.charA === self._pendingFocusRelation.charA && r.charB === self._pendingFocusRelation.charB && String(r.type || '') === String(self._pendingFocusRelation.type || '')) return true;
                 return isRelationActiveAtTime(r, timePoint);
             });
             if (beforeTimeCount > filteredRelations.length) {
@@ -8871,6 +9485,18 @@ var MyView = /** @class */ (function (_super) {
             this.renderRelationsGrouped(contentArea, filteredRelations);
         } else {
             this.renderRelationsList(contentArea, filteredRelations);
+        }
+        if (this._pendingFocusRelation) {
+            var pendingRelation = this._pendingFocusRelation;
+            this._pendingFocusRelation = null;
+            window.setTimeout(function () {
+                var target = null;
+                contentArea.querySelectorAll('.my-char-rel-card[data-rw-rel-a]').forEach(function (node) {
+                    if (node.getAttribute('data-rw-rel-a') === pendingRelation.charA && node.getAttribute('data-rw-rel-b') === pendingRelation.charB && String(node.getAttribute('data-rw-rel-type') || '') === String(pendingRelation.type || '')) target = node;
+                });
+                if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('rw-writing-focus-target'); window.setTimeout(function(){target.classList.remove('rw-writing-focus-target');}, 2600); }
+                else new obsidian.Notice('未能定位「' + pendingRelation.charA + '—' + pendingRelation.charB + '」关系记录。');
+            }, 100);
         }
         
         this.renderAutoRelationsSuggestions(contentArea);
@@ -8908,6 +9534,9 @@ var MyView = /** @class */ (function (_super) {
             (function(rel) {
                 var card = container.createEl('div');
                 card.className = 'my-char-rel-card';
+                card.setAttribute('data-rw-rel-a', rel.charA || '');
+                card.setAttribute('data-rw-rel-b', rel.charB || '');
+                card.setAttribute('data-rw-rel-type', rel.type || '');
                 setRelAccent(card, getIntimacyColor(rel.intimacy || 0));
 
                 var mainLine = card.createEl('div');
@@ -10490,7 +11119,19 @@ function renderChapterLibraryManager(view, container) {
             var time=row.createEl('input',{type:'text',value:ch.storyTime||'',placeholder:'单段：前177年三月-九月；多段用；分隔'});
             time.setAttribute('aria-label',ch.name+' 的故事时间段，可用分号分隔多个时间段');
             time.title='一个章节可填写多个故事时间段，用中文分号；或英文分号;分隔。若有多个时间段，章节不会被强行绑定到某一个唯一时间；具体事件请在事件编辑中填写故事内时间。';
-            time.addEventListener('change',async function(){ch.storyTime=time.value.trim();rwApplyChapterStoryTimes(self);await self.plugin.saveSettings();await self.loadAllData({silent:true});self.render();});
+            time.addEventListener('change',async function(){
+                ch.storyTime=time.value.trim();
+                rwApplyChapterStoryTimes(self);
+                await self.plugin.saveSettings();
+                var scrollHost = container.closest('.my-char-scroll-section') || container;
+                var previousScroll = scrollHost.scrollTop;
+                render();
+                scrollHost.scrollTop = previousScroll;
+                var inputs = Array.from(list.querySelectorAll('input[type="text"]'));
+                var nextInput = inputs[Math.min(index + 1, inputs.length - 1)];
+                if (nextInput && index < inputs.length - 1) { nextInput.focus(); nextInput.select(); }
+                new obsidian.Notice('已保存「' + ch.name + '」的故事时间。');
+            });
             var segments=rwSplitChapterStoryTimes(ch.storyTime||'');
             var state=row.createEl('span',{text:segments.length?(segments.length+' 段时间'):'待设置',cls:segments.length?'rw-chapter-time-set':'rw-chapter-time-unset'});
             var path=row.createEl('span',{text:ch.path,cls:'my-char-muted'});
@@ -10512,11 +11153,13 @@ function renderChapterLibraryManager(view, container) {
         var next=[];
         for(var i=0;i<files.length;i++){
             var f=files[i],prior=old[f.path]||{},body='';
-            try{body=await self.app.vault.cachedRead(f);}catch(err){console.warn('[章节库] 读取失败：'+f.path,err);}
-            var mentions=(self.chars||[]).filter(function(c){var n=String(c.name||'').trim();return n.length>=2&&body.indexOf(n)>=0;}).map(function(c){return c.name;});
+            try{body=await self.app.vault.cachedRead(f);}catch(err){console.warn('[章节库] 读取失败：'+f.path,err);if(prior&&prior.path)next.push(prior);continue;}
+            var mentionIndex = rwScanChapterCharacterMentions(body, self.chars || []);
+            var mentions = mentionIndex.mentions;
+            var firstMentionSentences = mentionIndex.firstMentionSentences;
             var chapterNo = rwExtractChapterNumber(f.basename);
             if (chapterNo == null) { var headingMatch = body.match(/^\s*(?:#\s*)?第\s*[零〇一二两三四五六七八九十百千万\d]+\s*章[^\n]*/m); if (headingMatch) chapterNo = rwExtractChapterNumber(headingMatch[0]); }
-            next.push({path:f.path,name:f.basename,storyTime:prior.storyTime||'',chapterNumber:chapterNo,mentions:mentions});
+            next.push({path:f.path,name:f.basename,storyTime:prior.storyTime||'',chapterNumber:chapterNo,mentions:mentions,firstMentionSentences:firstMentionSentences,mentionAliases:mentionIndex.mentionAliases,sourceMtime:f.stat&&Number(f.stat.mtime||0)||0,mentionSignature:rwGetCharacterMentionSignature(self.chars||[])});
         }
         library.chapters=next.sort(chapterSort);
         rwApplyChapterStoryTimes(self);
@@ -10538,7 +11181,12 @@ function renderChapterLibraryManager(view, container) {
 
 function renderTimelineOverview(container, events, onSelectYear) {
     var data = timelineModel.buildTimelineOverview(events, parseHistoricalDate);
-    if (!data.rows.length) return;
+    if (!data.rows.length) {
+        var empty = container.createEl('div', { cls: 'rw-timeline-overview rw-timeline-overview-empty' });
+        empty.createEl('strong', { text: '暂时没有可统计的时间分布' });
+        empty.createEl('p', { text: '为时间线事件补充故事时间或年份后，这里会自动形成分布概览。', cls: 'my-char-muted' });
+        return;
+    }
     var card = container.createEl('div', { cls: 'rw-timeline-overview' });
     var head = card.createEl('div', { cls: 'rw-timeline-overview-head' });
     head.createEl('strong', { text: '时间分布概览' });
@@ -10560,7 +11208,7 @@ MyView.prototype.renderTimeline = function (container) {
     container.classList.add('my-char-scroll-section');
 
     var timelineModes = container.createEl('div', { cls: 'my-char-lifecycle-toolbar rw-timeline-modebar' });
-    [['events','按时间排列'],['eventSets','按事件集排列'],['chapters','章节库与故事时间']].forEach(function(pair) {
+    [['events','按时间排列'],['eventSets','按事件集排列'],['overview','时间分布概览']].forEach(function(pair) {
         var modeBtn = timelineModes.createEl('button', { text: pair[1], cls: 'my-char-btn-ghost my-char-btn-sm' });
         if ((self._timelineSubMode || 'events') === pair[0]) modeBtn.addClass('is-active');
         modeBtn.addEventListener('click', function() { self._timelineSubMode = pair[0]; self.renderTimeline(container); });
@@ -10575,11 +11223,16 @@ MyView.prototype.renderTimeline = function (container) {
     var compareBtn=worldlineBar.createEl('button',{text:'时间线对照',cls:'my-char-btn-ghost my-char-btn-sm'});
     compareBtn.addEventListener('click',function(){ self._timelineSubMode = self._timelineSubMode === 'compare' ? 'events' : 'compare'; self.renderTimeline(container); });
     if ((self._timelineSubMode || 'events') === 'compare') { rwRenderWorldlineCompare(self,container); return; }
+    if ((self._timelineSubMode || 'events') === 'overview') {
+        var overviewBack = container.createEl('button', { text: '← 返回时间线事件', cls: 'my-char-btn-ghost my-char-btn-sm rw-overview-back' });
+        overviewBack.addEventListener('click', function(){ self._timelineSubMode = 'events'; self.renderTimeline(container); });
+        renderTimelineOverview(container, this.timeline || [], function(yearLabel){ self._timelineSubMode = 'events'; self._yearSearchText = yearLabel; self.renderTimeline(container); });
+        return;
+    }
     var renameWorldlineBtn=worldlineBar.createEl('button',{text:'重命名',cls:'my-char-btn-ghost my-char-btn-sm'});
     renameWorldlineBtn.addEventListener('click',async function(){var w=rwGetActiveWorldline(self.plugin);if(!w)return;var n=(prompt('修改世界线名称：',w.name)||'').trim();if(n){w.name=n;await self.plugin.saveSettings();self.renderTimeline(container);}});
     var deleteWorldlineBtn=worldlineBar.createEl('button',{text:'删除世界线',cls:'my-char-btn-ghost my-char-btn-sm'});
     deleteWorldlineBtn.addEventListener('click', async function(){ var w = rwGetActiveWorldline(self.plugin); if (w) await rwDeleteWorldline(self, w.id); });
-    if ((self._timelineSubMode || 'events') === 'chapters') { renderChapterLibraryManager(self, container); return; }
 
     // ===== 年份搜索框 =====
     var searchToolbar = container.createEl('div');
@@ -10613,68 +11266,56 @@ MyView.prototype.renderTimeline = function (container) {
         }
     });
 
-    // ===== 标签管理 =====
-    var tagToolbar = container.createEl('div');
-    tagToolbar.className = 'my-char-filter-bar';
-
-    tagToolbar.createEl('span', { text: '🏷️ 标签管理：', cls: 'my-char-filter-label' });
-
-    var tagManageBtn = tagToolbar.createEl('button', { text: '✏️ 管理标签' });
-    tagManageBtn.className = 'my-char-btn-purple my-char-btn-sm';
-    tagManageBtn.addEventListener('click', function() {
-        var modal = new EventTagModal(self.plugin.app, self.plugin, function() {
-            self.loadAllData().then(function() {
-                self.renderTimeline(container);
-            });
-        });
-        modal.open();
-    });
-    var secondaryManageBtn=tagToolbar.createEl('button',{text:'管理次标签',cls:'my-char-btn-ghost my-char-btn-sm'});
-    secondaryManageBtn.addEventListener('click',function(){rwOpenSecondaryTagManager(self.plugin,function(){self.renderTimeline(container);});});
-
-    tagToolbar.createEl('button', { text: '+ 快速添加事件', cls: 'my-char-view-btn my-char-btn-sm' })
+    // ===== 紧凑筛选与标签管理：默认收起，避免挤占事件列表空间 =====
+    var quickActions = container.createEl('div', { cls: 'rw-timeline-quick-actions' });
+    quickActions.createEl('button', { text: '+ 快速添加事件', cls: 'my-char-view-btn my-char-btn-sm' })
         .addEventListener('click', function() { self.showQuickAddEvent(); });
-
-    var floatBtn = tagToolbar.createEl('button', { text: '👤 人物速查', cls: 'my-char-view-btn my-char-view-btn-secondary my-char-btn-sm' });
+    var floatBtn = quickActions.createEl('button', { text: '👤 人物速查', cls: 'my-char-view-btn my-char-view-btn-secondary my-char-btn-sm' });
     floatBtn.title = '打开可拖动的人物列表弹窗';
     floatBtn.addEventListener('click', function() { self.toggleCharFloatPanel(true); });
     self.updateCharFloatPanel();
 
+    var filterDetails = container.createEl('details', { cls: 'rw-timeline-filter-details' });
+    var filterSummary = filterDetails.createEl('summary');
+    filterSummary.createEl('strong', { text: '标签与情节线筛选' });
+    filterSummary.createEl('span', { text: '主标签 · 次标签 · 情节线', cls: 'my-char-muted' });
+    var tagToolbar = filterDetails.createEl('div', { cls: 'rw-timeline-tag-tools' });
+    tagToolbar.createEl('span', { text: '主标签', cls: 'my-char-filter-label' });
+    var tagManageBtn = tagToolbar.createEl('button', { text: '管理标签', cls: 'my-char-btn-purple my-char-btn-sm' });
+    tagManageBtn.addEventListener('click', function() {
+        var modal = new EventTagModal(self.plugin.app, self.plugin, function() {
+            self.loadAllData().then(function() { self.renderTimeline(container); });
+        });
+        modal.open();
+    });
+    var secondaryManageBtn = tagToolbar.createEl('button', { text: '管理次标签', cls: 'my-char-btn-ghost my-char-btn-sm' });
+    secondaryManageBtn.addEventListener('click', function(){ rwOpenSecondaryTagManager(self.plugin, function(){ self.renderTimeline(container); }); });
+
     var currentTags = getEventTags(this.plugin);
-    var filterBar = tagToolbar.createEl('div');
-    filterBar.className = 'my-char-chip-list rw-timeline-tag-filter';
-    filterBar.style.marginLeft = '8px';
+    var filterBar = filterDetails.createEl('div', { cls: 'my-char-chip-list rw-timeline-tag-filter' });
     var allBtn = filterBar.createEl('button', { text: '全部' });
     setFilterChip(allBtn, this.selectedTag === '', '#4a90e2');
-    allBtn.addEventListener('click', function() {
-        self.selectedTag = ''; self._secondaryTagFilter = '';
-        self.renderTimeline(container);
-    });
+    allBtn.addEventListener('click', function(){ self.selectedTag = ''; self._secondaryTagFilter = ''; self.renderTimeline(container); });
     for (var i = 0; i < currentTags.length; i++) {
         (function(tag) {
             var btn = filterBar.createEl('button', { text: tag.label });
             btn.className = 'my-char-tag-chip rw-timeline-filter-chip';
-            btn.style.background = tag.color;
-            btn.style.setProperty('--tag-bg', tag.color);
-            if (self.selectedTag === tag.value) btn.classList.add('is-active');
-            else btn.classList.add('is-filter-inactive');
+            btn.style.background = tag.color; btn.style.setProperty('--tag-bg', tag.color);
+            if (self.selectedTag === tag.value) btn.classList.add('is-active'); else btn.classList.add('is-filter-inactive');
             btn.setAttribute('aria-pressed', self.selectedTag === tag.value ? 'true' : 'false');
             btn.title = '点击筛选「' + tag.label + '」事件；再次点击取消筛选';
-            btn.addEventListener('click', function() {
-                self.selectedTag = self.selectedTag === tag.value ? '' : tag.value;
-                self.renderTimeline(container);
-            });
+            btn.addEventListener('click', function(){ self.selectedTag = self.selectedTag === tag.value ? '' : tag.value; self.renderTimeline(container); });
         })(currentTags[i]);
     }
 
-    var secondaryTagFilterBar=container.createEl('div',{cls:'my-char-filter-bar rw-secondary-tag-filter'});
-    secondaryTagFilterBar.createEl('span',{text:'次标签：',cls:'my-char-filter-label'});
-    var secondaryAll=secondaryTagFilterBar.createEl('button',{text:'全部'});
-    setFilterChip(secondaryAll,!this._secondaryTagFilter,'#64748b');
-    secondaryAll.addEventListener('click',function(){self._secondaryTagFilter='';self.renderTimeline(container);});
+    var secondaryTagFilterBar = filterDetails.createEl('div', { cls: 'rw-secondary-tag-filter' });
+    secondaryTagFilterBar.createEl('span', { text: '次标签', cls: 'my-char-filter-label' });
+    var secondaryAll = secondaryTagFilterBar.createEl('button', { text: '全部' });
+    setFilterChip(secondaryAll, !this._secondaryTagFilter, '#64748b');
+    secondaryAll.addEventListener('click', function(){ self._secondaryTagFilter = ''; self.renderTimeline(container); });
     getSecondaryEventTags(this.plugin).forEach(function(tag){
-        var b=secondaryTagFilterBar.createEl('button',{text:tag.label}); setFilterChip(b,self._secondaryTagFilter===tag.value,tag.color);
-        b.addEventListener('click',function(){self._secondaryTagFilter=self._secondaryTagFilter===tag.value?'':tag.value;self.renderTimeline(container);});
+        var b = secondaryTagFilterBar.createEl('button', { text: tag.label }); setFilterChip(b, self._secondaryTagFilter === tag.value, tag.color);
+        b.addEventListener('click', function(){ self._secondaryTagFilter = self._secondaryTagFilter === tag.value ? '' : tag.value; self.renderTimeline(container); });
     });
 
     var plotLines = {};
@@ -10683,7 +11324,7 @@ MyView.prototype.renderTimeline = function (container) {
     }
     var plotKeys = Object.keys(plotLines).sort();
     if (plotKeys.length > 0) {
-        var plotBar = container.createEl('div', { cls: 'my-char-filter-bar my-char-filter-bar-accent' });
+        var plotBar = filterDetails.createEl('div', { cls: 'rw-timeline-plot-filter' });
         plotBar.createEl('span', { text: '🧵 情节线：', cls: 'my-char-filter-label' });
         var allPlotBtn = plotBar.createEl('button', { text: '全部' });
         setFilterChip(allPlotBtn, !this._plotLineFilter, '#6c5ce7');
@@ -10710,6 +11351,7 @@ MyView.prototype.renderTimeline = function (container) {
         }
     }
 
+    filterDetails.createEl('div', { cls: 'rw-timeline-filter-footnote', text: '筛选只影响当前显示，不会修改或删除事件。' });
     self.renderPlotWarnings(container, this._plotLineFilter || '');
 
     if (this._plotLineFilter) {
@@ -10768,10 +11410,6 @@ MyView.prototype.renderTimeline = function (container) {
         });
     }
 
-    renderTimelineOverview(container, filteredTimeline, function(yearLabel) {
-        self._yearSearchText = yearLabel;
-        self.renderTimeline(container);
-    });
     // Timeline Markdown heading order is the author's canonical chronology.
     // Do not globally sort events by chapter index or optional storyYear here.
     // The renderer below groups by the original H2 (year) and H3 (scene/month)
@@ -10858,6 +11496,17 @@ MyView.prototype.renderTimeline = function (container) {
             setSortBar.createEl('span', { text: '使用上下箭头调整事件集位置', cls: 'my-char-muted' });
         }
         var eventSetNames = eventSetSortMode === 'manual' ? eventSetOrder.slice() : autoEventSetNames.slice();
+        if (!self._expandedTimelineEventSets) self._expandedTimelineEventSets = Object.create(null);
+        var expandAllBtn = setSortBar.createEl('button', { text: '全部展开', cls: 'my-char-btn-ghost my-char-btn-sm' });
+        expandAllBtn.addEventListener('click', function() {
+            eventSetNames.forEach(function(name) { self._expandedTimelineEventSets[name] = true; });
+            self.renderTimeline(container);
+        });
+        var collapseAllBtn = setSortBar.createEl('button', { text: '全部收起', cls: 'my-char-btn-ghost my-char-btn-sm' });
+        collapseAllBtn.addEventListener('click', function() {
+            eventSetNames.forEach(function(name) { self._expandedTimelineEventSets[name] = false; });
+            self.renderTimeline(container);
+        });
         eventSetNames.forEach(function(setName) {
             var events = eventSetGroups[setName].slice().sort(function(a,b) {
                 var av = getTimeSortValue(a.storyYear || a.year || a.month), bv = getTimeSortValue(b.storyYear || b.year || b.month);
@@ -10866,9 +11515,18 @@ MyView.prototype.renderTimeline = function (container) {
                 return Number(a._lineIndex || 0) - Number(b._lineIndex || 0);
             });
             var groupCard = container.createEl('section', { cls: 'rw-event-set-card' });
+            var isExpanded = self._expandedTimelineEventSets[setName] === true;
             var groupHead = groupCard.createEl('div', { cls: 'rw-event-set-head' });
-            groupHead.createEl('strong', { text: setName === '未归入事件集' ? '独立事件' : setName });
-            groupHead.createEl('span', { text: events.length + ' 个子事件', cls: 'my-char-muted' });
+            var titleWrap = groupHead.createEl('div', { cls: 'rw-event-set-title-wrap' });
+            var toggleBtn = titleWrap.createEl('button', { text: (isExpanded ? '⌄' : '›'), cls: 'rw-event-set-toggle', attr: { 'aria-expanded': String(isExpanded), 'aria-label': (isExpanded ? '收起' : '展开') + '事件集 ' + setName } });
+            titleWrap.createEl('strong', { text: setName === '未归入事件集' ? '独立事件' : setName });
+            var times = events.map(function(e) { return String(e.storyYear || e.year || e.month || '').trim(); }).filter(Boolean);
+            var summaryText = events.length + ' 个事件' + (times.length ? ' · ' + times[0] + (times.length > 1 && times[times.length - 1] !== times[0] ? ' — ' + times[times.length - 1] : '') : '');
+            groupHead.createEl('span', { text: summaryText, cls: 'my-char-muted' });
+            toggleBtn.addEventListener('click', function() {
+                self._expandedTimelineEventSets[setName] = !self._expandedTimelineEventSets[setName];
+                self.renderTimeline(container);
+            });
             if (eventSetSortMode === 'manual' && setName !== '未归入事件集') {
                 var orderIndex = eventSetNames.indexOf(setName);
                 var moveUp = groupHead.createEl('button', { text: '↑', cls: 'my-char-btn-ghost my-char-btn-xs rw-event-set-move', attr: { title: '上移事件集', 'aria-label': '上移事件集' } });
@@ -10895,6 +11553,7 @@ MyView.prototype.renderTimeline = function (container) {
                 });
             }
             var eventList = groupCard.createEl('div', { cls: 'rw-event-set-list' });
+            if (!isExpanded) eventList.addClass('is-collapsed');
             events.forEach(function(evt, eventIndex) {
                 var tagColor = evt.tag ? getTagColor(self.plugin, evt.tag) : 'var(--char-accent)';
                 var row = eventList.createEl('div', { cls: 'my-char-timeline-event my-char-timeline-event-editable rw-event-set-timeline-item' });
@@ -11236,7 +11895,9 @@ function renderCharacterHistoryOverview(view, container) {
             getCharacterOrganizationsAtProgress(self,name,progress).records.forEach(function(m){var state=classifyOrgMembershipAtProgress(m,progress,self.orgMemberships);var label={current:'当前有效',history:'历史',future:'待生效',unknown:'待确认'}[state]||state;entries.push({time:m.startTime,type:'阵营 / 组织变动',title:m.organization+(m.position?' · '+m.position:''),detail:m.type+' · '+label+(m.endTime?' · 至 '+m.endTime:'')+(m.reason?' · '+m.reason:''),event:m.linkedEvent});});
             (self.relations||[]).filter(function(r){return r.charA===name||r.charB===name;}).forEach(function(r){var other=r.charA===name?r.charB:r.charA;entries.push({time:r.startTime,type:'人物关系建立',title:(r.type||'关系')+' · '+other,detail:(r.desc||'')+(r.endTime?' · 结束：'+r.endTime:''),event:''});});
             (self.plugin._intimacyHistory||[]).filter(function(h){return h.charA===name||h.charB===name;}).forEach(function(h){var other=h.charA===name?h.charB:h.charA;var pair=h.recordKind==='relation_type'||h.recordKind==='relation_pair';entries.push({time:h.eventYear||h.recordDate||h.timestamp,type:pair?'关系变化':'关系变化',title:other+' · '+(h.changeReason||h.recordKind||'关系记录'),detail:(h.oldValue!==undefined||h.newValue!==undefined?String(h.oldValue==null?'—':h.oldValue)+' → '+String(h.newValue==null?'—':h.newValue):'')+(h.note?' · '+h.note:''),event:h.eventId||''});});
-            library.chapters.forEach(function(ch){if((ch.mentions||[]).indexOf(name)>=0)entries.push({time:rwGetChapterDefaultStoryTime(ch.storyTime||''),type:'章节出场',title:'正文出场 · '+ch.name,detail:rwSplitChapterStoryTimes(ch.storyTime||'').length>1?'按人物姓名文本匹配；该章节有多个故事时间段，需由具体事件指定时间':'按人物姓名文本匹配的正文提及索引',chapter:ch});});
+            rwGetChapterAppearanceEntries(self.plugin.settings, name, progress, false).forEach(function (entry) {
+                entries.push({ time: entry.time, timeLabel: entry.timeLabel, type: entry.type, title: entry.title, detail: entry.detail, chapter: entry.chapter, sortValue: entry.sortValue });
+            });
             (self.timeline||[]).forEach(function(e){var raw=[e.event,e.title,e.content,e.description,e.people,e.characters,e.character].join(' ');if(raw.indexOf(name)<0)return;var linked=rwGetEventLinkedChapters(self.plugin.settings,e);var ch=linked[0]||resolveChapterForEvent(e);var rawYear=String(e.year||'');var linkedTimes=linked.map(function(c){return rwGetChapterDefaultStoryTime(c.storyTime||'');});var commonTime=linkedTimes.length&&linkedTimes.every(function(t){return !!t&&t===linkedTimes[0];})?linkedTimes[0]:'';var storyTime=(e.storyYear||'')||commonTime||(!linked.length?((parseChapterHeading(rawYear)&&ch&&rwGetChapterDefaultStoryTime(ch.storyTime))?rwGetChapterDefaultStoryTime(ch.storyTime):rawYear)||(ch&&rwGetChapterDefaultStoryTime(ch.storyTime))||'': '')||e.date||e.time||'';var chapterNames=linked.map(function(c){return c.name;});entries.push({time:storyTime,type:'重要事件',title:e.event||e.title||e.name||'时间线事件',detail:[e.tag,e.plotLine,e.plotBeat].filter(Boolean).join(' · ')+(chapterNames.length?' · 关联章节：'+chapterNames.join('、'):''),event:e.eventId||'',chapter:ch,chapters:linked});});
             // 事件多章节关联全部保留；只有单一或同时间章节才回填统一故事时间。
             entries.forEach(function(en){if(!en.chapter){var match=(self.timeline||[]).filter(function(e){return en.event&&(e.eventId===en.event);})[0];if(match){en.chapters=rwGetEventLinkedChapters(self.plugin.settings,match);en.chapter=en.chapters[0]||resolveChapterForEvent(match);}}if(en.chapter&&!en.time&&(!en.chapters||en.chapters.length<=1))en.time=rwGetChapterDefaultStoryTime(en.chapter.storyTime||'');en.age=rwAgeAtTime(life.birth,en.time);});
@@ -11268,7 +11929,7 @@ function renderCharacterHistoryOverview(view, container) {
                 var timeline=det.createEl('div',{cls:'rw-character-history-timeline rw-character-history-timeline--continuous'});
                 yearEntries.forEach(function(entry){
                     var row=timeline.createEl('div',{cls:'rw-character-history-entry'});
-                    row.createEl('time',{text:(entry.time||'时间待补')+(entry.age!==null&&entry.age!==undefined?' · '+entry.age+'岁':'')});
+                    row.createEl('time',{text:(entry.time||entry.timeLabel||'时间待补')+(entry.age!==null&&entry.age!==undefined?' · '+entry.age+'岁':'')});
                     var body=row.createEl('div',{cls:'rw-character-history-entry-card'});
                     body.createEl('strong',{text:entry.type+' · '+entry.title});
                     if(entry.detail)body.createEl('p',{text:entry.detail,cls:'my-char-muted'});
@@ -11308,6 +11969,11 @@ function renderCharacterLifeCinema(view, container) {
             var events = [];
             if (life.birth && visibleAtCurrentTime(life.birth)) events.push({ time: life.birth, title: '出生' });
             if (life.firstAppear && visibleAtCurrentTime(life.firstAppear)) events.push({ time: life.firstAppear, title: '首次出场' + (life.firstAppearChapterLabel ? ' · ' + life.firstAppearChapterLabel : '') });
+            // 与完整历史履历共用同一组章节出场记录。无故事时间章节不再静默消失；
+            // 多时间段章节明确标注时间待确认，且当前时间过滤采用保守策略防止未来剧透。
+            rwGetChapterAppearanceEntries(self.plugin.settings, name, asOfText, true).forEach(function (entry) {
+                events.push({ time: entry.time || entry.timeLabel, sortTime: entry.time, title: entry.title, detail: entry.detail, chapter: entry.chapter, chapterAppearance: true });
+            });
             (self.timeline || []).forEach(function(e) {
                 var raw = [e.event,e.title,e.content,e.description,e.people,e.characters,e.character].join(' ');
                 if (raw.indexOf(name) < 0) return;
@@ -11324,13 +11990,13 @@ function renderCharacterLifeCinema(view, container) {
             // 再早于公元1年(+1)。无法识别的年号不参与字符串倒序，保持原始采集顺序。
             // 同一时间点也稳定保留人物生平/时间线中的原始顺序。
             events.sort(function(a,b) {
-                var pa=parseHistoricalDate(a.time), pb=parseHistoricalDate(b.time);
+                var pa=parseHistoricalDate(a.sortTime !== undefined ? a.sortTime : a.time), pb=parseHistoricalDate(b.sortTime !== undefined ? b.sortTime : b.time);
                 var av=pa && Number.isFinite(pa.sortValue) ? pa.sortValue : null;
                 var bv=pb && Number.isFinite(pb.sortValue) ? pb.sortValue : null;
-                if (av !== null && bv !== null) return av-bv;
-                if (av !== null) return -1;
-                if (bv !== null) return 1;
-                return 0;
+                if (av !== null && bv !== null && av !== bv) return av-bv;
+                if (av !== null && bv === null) return -1;
+                if (bv !== null && av === null) return 1;
+                return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
             });
             // 合并完全相同年份与标题的重复节点，保留不同事件。
             var card = stage.createEl('section', { cls: 'rw-life-cinema-person' });
@@ -11346,10 +12012,18 @@ function renderCharacterLifeCinema(view, container) {
                 var key = String(ev.time) + '|' + ev.title;
                 if (seen[key]) return; seen[key] = true;
                 var row = timeline.createEl('div', { cls: 'rw-life-cinema-event' });
-                var age = rwAgeLabel(life.birth, ev.time);
+                var age = rwAgeLabel(life.birth, ev.sortTime !== undefined ? ev.sortTime : ev.time);
                 row.createEl('time', { text: ev.time });
                 row.createEl('strong', { text: ev.title });
                 if (age) row.createEl('span', { text: age, cls: 'rw-life-cinema-age' });
+                if (ev.detail) row.createEl('p', { text: ev.detail, cls: 'my-char-muted' });
+                if (ev.chapter && ev.chapter.path) {
+                    var chapterBtn = row.createEl('button', { text: '打开章节 ↗', cls: 'my-char-btn-ghost my-char-btn-xs' });
+                    chapterBtn.addEventListener('click', function() {
+                        var chapterFile = self.app.vault.getAbstractFileByPath(ev.chapter.path);
+                        if (chapterFile) self.app.workspace.getLeaf(false).openFile(chapterFile);
+                    });
+                }
             });
             if (!events.length) timeline.createEl('div', { text: '暂无可展示的年份', cls: 'my-char-muted' });
         });
@@ -11362,6 +12036,7 @@ function renderCharacterLifeCinema(view, container) {
     // 人物生命周期视图：按当前工作世界线读取动态字段，并按当前时间点过滤未来节点。
     MyView.prototype.renderLifecycle = function (container) {
         var self = this;
+        rwEnsureChapterMentionIndexFresh(this);
         container.empty();
         container.classList.add('my-char-scroll-section');
 
@@ -11492,6 +12167,7 @@ function renderCharacterLifeCinema(view, container) {
             (function(entry) {
                 var lc = entry.lifecycle;
                 var row = list.createEl('div', { cls: 'my-char-lifecycle-row' });
+                row.setAttribute('data-rw-life-character', entry.char.name);
 
                 var nameEl = row.createEl('div', { text: entry.char.name, cls: 'my-char-lifecycle-name' });
                 nameEl.setAttr('title', entry.char.name);
@@ -11532,6 +12208,200 @@ function renderCharacterLifeCinema(view, container) {
                 if (!lc.birth && !lc.firstAppear && !lc.death) labels.createEl('div', { text: '—' });
             })(items[ii]);
         }
+        if (this._pendingFocusCharacter) {
+            var focusCharacter = this._pendingFocusCharacter;
+            this._pendingFocusCharacter = null;
+            window.setTimeout(function () {
+                var target = null;
+                list.querySelectorAll('[data-rw-life-character]').forEach(function (node) { if (node.getAttribute('data-rw-life-character') === focusCharacter) target = node; });
+                if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('rw-writing-focus-target'); window.setTimeout(function(){target.classList.remove('rw-writing-focus-target');}, 2600); }
+                else new obsidian.Notice('未能定位人物「' + focusCharacter + '」的生命周期条目，请检查筛选条件。');
+            }, 100);
+        }
+    };
+
+    // 3.79.0：小说结构地图独立入口。以章节/情节线组织事件，事件仅按需展开。
+    MyView.prototype.renderStructureMapTab = function (container) {
+        var self = this;
+        container.empty();
+        container.classList.add('my-char-scroll-section', 'rw-structure-page');
+        var hero = container.createEl('div', { cls: 'rw-module-hero rw-structure-hero' });
+        hero.createEl('div', { text: 'STORY STRUCTURE', cls: 'rw-module-eyebrow' });
+        hero.createEl('h3', { text: '小说结构地图', cls: 'my-char-section-title' });
+        hero.createEl('p', { text: '从全书概览进入章节与情节线，再按需展开具体事件。这里读取已有资料，不创建重复事件。', cls: 'my-char-muted' });
+        var structureNav = container.createEl('div', { cls: 'rw-structure-workspace-nav' });
+        var browseBtn = structureNav.createEl('button', { text: '结构浏览', cls: 'my-char-btn-ghost my-char-btn-sm' });
+        var chapterBtn = structureNav.createEl('button', { text: '章节库与故事时间', cls: 'my-char-btn-ghost my-char-btn-sm' });
+        var structureBody = container.createEl('div', { cls: 'rw-structure-workspace-body' });
+        var structureSubView = this._rwStructureWorkspaceView || 'map';
+        function setStructureView(view) {
+            self._rwStructureWorkspaceView = view;
+            browseBtn.classList.toggle('is-active', view === 'map');
+            chapterBtn.classList.toggle('is-active', view === 'chapters');
+            structureBody.empty();
+            if (view === 'chapters') {
+                renderChapterLibraryManager(self, structureBody);
+            } else {
+                self._renderStructureMapContent(structureBody);
+            }
+        }
+        browseBtn.addEventListener('click', function () { setStructureView('map'); });
+        chapterBtn.addEventListener('click', function () { setStructureView('chapters'); });
+        setStructureView(structureSubView);
+        return;
+
+    };
+
+    MyView.prototype._renderStructureMapContent = function (container) {
+        var self = this;
+        container.empty();
+        var hero = container.createEl('div', { cls: 'rw-structure-map-overview' });
+        var events = getSortedTimelineEvents(this.timeline || []);
+        var chapterLibrary = (this.plugin.settings.chapterLibrary && Array.isArray(this.plugin.settings.chapterLibrary.chapters)) ? this.plugin.settings.chapterLibrary.chapters : [];
+        var chapterMap = Object.create(null), plotMap = Object.create(null), eventSetMap = Object.create(null), unlinked = [];
+        events.forEach(function (evt) {
+            var linked = rwGetEventLinkedChapters(self.plugin.settings, evt);
+            if (!linked.length) unlinked.push(evt);
+            linked.forEach(function (ch) {
+                var key = ch.path || ch.name;
+                if (!key) return;
+                if (!chapterMap[key]) chapterMap[key] = { chapter: ch, events: [] };
+                chapterMap[key].events.push(evt);
+            });
+            var line = String(evt.plotLine || evt.plotline || evt.plot_line || '').trim();
+            if (line) { if (!plotMap[line]) plotMap[line] = []; plotMap[line].push(evt); }
+            var setName = String(evt.eventSet || evt.eventSetName || evt.event_set || '').trim() || '未归入事件集';
+            if (!eventSetMap[setName]) eventSetMap[setName] = [];
+            eventSetMap[setName].push(evt);
+        });
+        var chapterRows = chapterLibrary.map(function (ch) {
+            var key = ch.path || ch.name;
+            return key ? (chapterMap[key] || { chapter: ch, events: [] }) : null;
+        }).filter(Boolean);
+        var extraChapterKeys = Object.keys(chapterMap).filter(function (key) { return !chapterLibrary.some(function (ch) { return (ch.path || ch.name) === key; }); });
+        extraChapterKeys.forEach(function (key) { chapterRows.push(chapterMap[key]); });
+        chapterRows.sort(function (a, b) {
+            var an = Number(a.chapter.chapterNumber || rwExtractChapterNumber(a.chapter.name || '') || 0);
+            var bn = Number(b.chapter.chapterNumber || rwExtractChapterNumber(b.chapter.name || '') || 0);
+            if (an && bn && an !== bn) return an - bn;
+            return String(a.chapter.name || a.chapter.path || '').localeCompare(String(b.chapter.name || b.chapter.path || ''), 'zh-CN');
+        });
+        var plotRows = Object.keys(plotMap).map(function (name) { return { name: name, events: plotMap[name] }; }).sort(function (a, b) { return b.events.length - a.events.length; });
+        var eventSetRows = Object.keys(eventSetMap).map(function (name) { return { name: name, events: eventSetMap[name] }; }).sort(function (a, b) {
+            if (a.name === '未归入事件集') return 1; if (b.name === '未归入事件集') return -1;
+            var at = String(a.events[0] && (a.events[0].storyYear || a.events[0].year || a.events[0].date || a.events[0].time) || '');
+            var bt = String(b.events[0] && (b.events[0].storyYear || b.events[0].year || b.events[0].date || b.events[0].time) || '');
+            return at.localeCompare(bt, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN');
+        });
+        var linkedCount = events.length - unlinked.length;
+        var overview = hero.createEl('div', { cls: 'rw-structure-overview' });
+        [[events.length, '时间线事件'], [eventSetRows.filter(function (x) { return x.name !== '未归入事件集'; }).length, '事件集'], [chapterRows.length, '章节'], [plotRows.length, '情节线'], [unlinked.length, '未关联章节']].forEach(function (item) {
+            var card = overview.createEl('div', { cls: 'rw-structure-stat' });
+            card.createEl('strong', { text: String(item[0]) }); card.createEl('span', { text: item[1] });
+        });
+        var note = container.createEl('p', { text: '已关联章节的事件会出现在对应章节中；一个事件关联多个章节时会在多个章节视图中出现。未关联事件会单独收纳。', cls: 'rw-structure-intro my-char-muted' });
+        var toolbar = container.createEl('div', { cls: 'rw-structure-toolbar' });
+        var search = toolbar.createEl('input', { cls: 'rw-structure-search', attr: { type: 'search', placeholder: '搜索事件、人物、章节或情节线…', 'aria-label': '搜索小说结构地图' } });
+        var modes = [['chapter', '按章节'], ['eventSet', '按事件集'], ['plot', '按情节线'], ['time', '按故事时间']];
+        var modebar = toolbar.createEl('div', { cls: 'rw-structure-modebar' });
+        var content = container.createEl('div', { cls: 'rw-structure-content' });
+        var activeMode = this._rwStructureMapMode || 'chapter';
+        function eventLabel(evt) { return String(evt.event || evt.title || evt.name || '（未命名事件）'); }
+        function eventTime(evt) { return [evt.storyYear || evt.year || evt.date || evt.time || '时间未标注', evt.month].filter(Boolean).join(' · '); }
+        function matches(evt, q) {
+            if (!q) return true;
+            var linked = rwGetEventLinkedChapters(self.plugin.settings, evt).map(function (c) { return c.name || c.path || ''; }).join(' ');
+            var people = findCharsInEvent(eventLabel(evt), self.charNames || []).join(' ');
+            return [eventLabel(evt), evt.eventSet, evt.eventSetName, evt.event_set, evt.plotLine, evt.plotline, evt.plotBeat, evt.plotAct, evt.tag, linked, people, eventTime(evt)].join(' ').toLowerCase().indexOf(q) >= 0;
+        }
+        function appendEventRows(parent, list, matched, from, to) {
+            for (var i = from; i < to; i++) {
+                var evt = matched[i];
+                var row = list.createEl('button', { cls: 'rw-structure-event', attr: { type: 'button' } });
+                var time = row.createEl('span', { text: eventTime(evt), cls: 'rw-structure-time' });
+                var body = row.createEl('span', { cls: 'rw-structure-event-body' });
+                body.createEl('span', { text: eventLabel(evt), cls: 'rw-structure-event-text' });
+                var meta = [evt.plotAct, evt.plotBeat, evt.plotLine || evt.plotline].filter(Boolean);
+                if (meta.length) body.createEl('small', { text: meta.join(' · '), cls: 'rw-structure-meta' });
+                row.addEventListener('click', function (target) { return function () { self._pendingHighlightLineIndex = target._lineIndex; self._pendingFocusEvent = target; self.tab = 'timeline'; self.render(); }; }(evt));
+            }
+        }
+        function renderEventList(parent, source, q) {
+            var matched = source.filter(function (evt) { return matches(evt, q); });
+            if (!matched.length) { parent.createEl('div', { text: q ? '没有匹配的事件。' : '暂无关联事件。', cls: 'my-char-empty' }); return; }
+            var list = parent.createEl('div', { cls: 'rw-structure-event-list' });
+            var initial = Math.min(6, matched.length);
+            appendEventRows(parent, list, matched, 0, initial);
+            if (matched.length > initial) {
+                var more = parent.createEl('button', { text: '展开其余 ' + (matched.length - initial) + ' 个事件', cls: 'my-char-btn-ghost my-char-btn-sm rw-structure-more' });
+                more.addEventListener('click', function () { appendEventRows(parent, list, matched, initial, matched.length); more.remove(); });
+            }
+        }
+        function makeGroup(title, count, eventsForGroup, q, extra) {
+            var details = content.createEl('details', { cls: 'rw-structure-group' });
+            var summary = details.createEl('summary', { cls: 'rw-structure-group-summary' });
+            summary.createEl('strong', { text: title });
+            summary.createEl('span', { text: count + ' 个事件', cls: 'my-char-muted' });
+            if (extra) details.createEl('div', { text: extra, cls: 'rw-structure-meta rw-structure-group-meta' });
+            renderEventList(details, eventsForGroup, q);
+            return details;
+        }
+        function render(q) {
+            content.empty();
+            if (activeMode === 'chapter') {
+                chapterRows.forEach(function (item) {
+                    var ch = item.chapter, title = ch.name || ch.path || '未命名章节';
+                    if (q && !item.events.some(function (evt) { return matches(evt, q); }) && title.toLowerCase().indexOf(q) < 0) return;
+                    var details = content.createEl('details', { cls: 'rw-structure-group' });
+                    var summary = details.createEl('summary', { cls: 'rw-structure-group-summary' });
+                    summary.createEl('strong', { text: title });
+                    summary.createEl('span', { text: item.events.length + ' 个事件', cls: 'my-char-muted' });
+                    if (ch.storyTime) details.createEl('div', { text: '故事时间：' + ch.storyTime, cls: 'rw-structure-meta rw-structure-group-meta' });
+                    var chapterActions = details.createEl('div', { cls: 'rw-structure-chapter-actions' });
+                    if (ch.path) {
+                        var openChapter = chapterActions.createEl('button', { text: '打开章节正文', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                        openChapter.addEventListener('click', function (evt) { evt.preventDefault(); evt.stopPropagation(); self.app.workspace.openLinkText(ch.path, '', false); });
+                    }
+                    renderEventList(details, item.events, q);
+                });
+                var orphan = unlinked.filter(function (evt) { return matches(evt, q); });
+                if (orphan.length) makeGroup('未关联章节', orphan.length, orphan, q, '这些事件尚未关联章节，不影响它们继续保留在时间线中。');
+                if (!chapterRows.length && !orphan.length) content.createEl('div', { text: '暂无章节结构。可以先在章节库建立章节索引，并在时间线事件中关联章节。', cls: 'my-char-empty' });
+            } else if (activeMode === 'eventSet') {
+                eventSetRows.forEach(function (item) {
+                    var setName = item.name;
+                    if (q && !item.events.some(function (evt) { return matches(evt, q); }) && setName.toLowerCase().indexOf(q) < 0) return;
+                    var chapterNames = [];
+                    item.events.forEach(function (evt) { rwGetEventLinkedChapters(self.plugin.settings, evt).forEach(function (ch) { var n = ch.name || ch.path; if (n && chapterNames.indexOf(n) < 0) chapterNames.push(n); }); });
+                    var lineNames = [];
+                    item.events.forEach(function (evt) { var n = String(evt.plotLine || evt.plotline || evt.plot_line || '').trim(); if (n && lineNames.indexOf(n) < 0) lineNames.push(n); });
+                    var timeValues = item.events.map(function (evt) { return eventTime(evt); }).filter(function (v) { return v && v !== '时间未标注'; });
+                    var extraParts = [];
+                    if (timeValues.length) extraParts.push('时间：' + timeValues[0] + (timeValues.length > 1 && timeValues[timeValues.length - 1] !== timeValues[0] ? ' — ' + timeValues[timeValues.length - 1] : ''));
+                    if (chapterNames.length) extraParts.push('涉及章节：' + chapterNames.slice(0, 4).join('、') + (chapterNames.length > 4 ? ' 等 ' + chapterNames.length + ' 章' : ''));
+                    if (lineNames.length) extraParts.push('情节线：' + lineNames.slice(0, 3).join('、') + (lineNames.length > 3 ? ' 等' : ''));
+                    makeGroup(setName, item.events.length, item.events, q, extraParts.join(' · ') || (setName === '未归入事件集' ? '尚未归入事件集的事件集中显示在这里。' : '该事件集尚无更多结构信息。'));
+                });
+                if (!eventSetRows.length) content.createEl('div', { text: '暂无事件集。可以在时间线事件编辑中填写「事件集」，这里会自动汇总。', cls: 'my-char-empty' });
+            } else if (activeMode === 'plot') {
+                plotRows.forEach(function (item) { if (q && !item.events.some(function (evt) { return matches(evt, q); }) && item.name.toLowerCase().indexOf(q) < 0) return; makeGroup(item.name, item.events.length, item.events, q); });
+                var noLine = events.filter(function (evt) { return !(evt.plotLine || evt.plotline || evt.plot_line) && matches(evt, q); });
+                if (noLine.length) makeGroup('未归入情节线', noLine.length, noLine, q, '尚未标注情节线的事件会集中显示在这里。');
+                if (!plotRows.length && !noLine.length) content.createEl('div', { text: '暂无可显示的情节线事件。', cls: 'my-char-empty' });
+            } else {
+                var groups = Object.create(null);
+                events.forEach(function (evt) { var key = String(evt.storyYear || evt.year || evt.date || evt.time || '时间未标注'); if (!groups[key]) groups[key] = []; groups[key].push(evt); });
+                Object.keys(groups).forEach(function (key) { if (!q || groups[key].some(function (evt) { return matches(evt, q); }) || key.toLowerCase().indexOf(q) >= 0) makeGroup(key, groups[key].length, groups[key], q); });
+            }
+        }
+        modes.forEach(function (item) {
+            var button = modebar.createEl('button', { text: item[1], cls: 'my-char-btn-ghost my-char-btn-sm' });
+            button.dataset.mode = item[0];
+            if (item[0] === activeMode) button.classList.add('is-active');
+            button.addEventListener('click', function () { activeMode = item[0]; self._rwStructureMapMode = activeMode; Array.from(modebar.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('is-active', b.dataset.mode === activeMode); }); render(search.value.trim().toLowerCase()); });
+        });
+        search.addEventListener('input', function () { render(search.value.trim().toLowerCase()); });
+        render('');
     };
 
     // ========== 统计视图 ==========
@@ -11703,6 +12573,65 @@ function renderCharacterLifeCinema(view, container) {
             isoBtn.className = 'my-char-view-btn my-char-btn-sm'; isoBtn.style.marginTop = '10px';
             isoBtn.addEventListener('click', function() { self.showIsolatedChars(); });
         }
+
+        // ===== 创作结构分析：只使用已有章节/事件/人物数据，不新增重复录入 =====
+        var analysisWrap = container.createEl('div', { cls: 'rw-analysis-extra' });
+        analysisWrap.createEl('h4', { text: '人物参与度分析', cls: 'my-char-subsection-title' });
+        var participation = {};
+        for (var ai = 0; ai < this.timeline.length; ai++) {
+            var peopleInEvent = findCharsInEvent(this.timeline[ai].event, this.charNames, this);
+            for (var ap = 0; ap < peopleInEvent.length; ap++) participation[peopleInEvent[ap]] = (participation[peopleInEvent[ap]] || 0) + 1;
+        }
+        var activePeople = Object.keys(participation).map(function(n){ return {name:n,count:participation[n]}; }).sort(function(a,b){return b.count-a.count;});
+        var totalParticipation = activePeople.reduce(function(a,x){return a+x.count;},0);
+        var participationPanel = analysisWrap.createEl('div',{cls:'my-char-chart-panel rw-analysis-panel'});
+        participationPanel.createEl('p',{text:'按可识别的时间线事件文本统计人物参与次数。它反映资料记录中的参与频率，不等同于人物戏份或重要性。',cls:'my-char-muted'});
+        if (!activePeople.length) participationPanel.createEl('div',{text:'暂无可识别的人物出场记录。可先在时间线事件中记录人物姓名。',cls:'my-char-empty'});
+        for (var ai=0; ai<Math.min(8,activePeople.length); ai++) {
+            var pr=participationPanel.createEl('div',{cls:'my-char-chart-row rw-analysis-bar-row'});
+            var pn=pr.createEl('span',{text:activePeople[ai].name,cls:'my-char-filter-label'}); pn.style.width='100px'; pn.style.flexShrink='0';
+            var track=pr.createEl('div',{cls:'rw-analysis-track'}); var fill=track.createEl('div',{cls:'rw-analysis-fill'}); fill.style.width=(activePeople[ai].count/Math.max(1,activePeople[0].count)*100)+'%';
+            pr.createEl('span',{text:activePeople[ai].count+' 次',cls:'my-char-muted'});
+        }
+        analysisWrap.createEl('h4',{text:'情节线推进概况',cls:'my-char-subsection-title'});
+        var plotGroups = novelExt.getUnredeemedPlotLines(this.timeline, this.plugin.settings);
+        var plotWarnings = novelExt.validatePlotLines(this.timeline, this.plugin.settings);
+        var plotPanel=analysisWrap.createEl('div',{cls:'my-char-chart-panel rw-analysis-panel'});
+        var allPlotEvents=(this.timeline||[]).filter(function(e){return !!(e.plotLine||e.plotline||e.plot_line);});
+        plotPanel.createEl('div',{text:'已记录情节线节点：'+allPlotEvents.length+' · 尚未回收情节线：'+plotGroups.length+' · 逻辑提醒：'+plotWarnings.length,cls:'rw-analysis-summary'});
+        plotPanel.createEl('p',{text:'情节线统计依赖事件中已有的情节线标记及回收状态；没有标记的事件不会被推断为伏笔。',cls:'my-char-muted'});
+        if (plotGroups.length) {
+            var plotList=plotPanel.createEl('div',{cls:'rw-analysis-list'});
+            plotGroups.slice(0,8).forEach(function(g){var row=plotList.createEl('div',{cls:'rw-analysis-list-row'});row.createEl('strong',{text:g.plotLine});row.createEl('span',{text:(g.latestStatus||'进行中')+' · '+g.events.length+' 个节点',cls:'my-char-muted'});row.addEventListener('click',function(){self.tab='timeline';self._plotLineFilter=g.plotLine;self.render();});});
+        } else plotPanel.createEl('div',{text:'目前没有可统计的未回收情节线。',cls:'my-char-muted'});
+        analysisWrap.createEl('h4',{text:'章节事件密度',cls:'my-char-subsection-title'});
+        var chapterCounts={};
+        for(var ei=0;ei<this.timeline.length;ei++){var ev=this.timeline[ei];var ch=String(ev.chapter||ev.chapters||ev.volume||'未标注章节');chapterCounts[ch]=(chapterCounts[ch]||0)+1;}
+        var chapterRows=Object.keys(chapterCounts).map(function(k){return {name:k,count:chapterCounts[k]};}).sort(function(a,b){return b.count-a.count;});
+        var chapterPanel=analysisWrap.createEl('div',{cls:'my-char-chart-panel rw-analysis-panel'});
+        chapterPanel.createEl('p',{text:'按时间线事件已有的章节/卷字段汇总；未填写章节归入「未标注章节」。',cls:'my-char-muted'});
+        chapterRows.slice(0,10).forEach(function(x){var row=chapterPanel.createEl('div',{cls:'my-char-chart-row rw-analysis-bar-row'});var label=row.createEl('span',{text:x.name,cls:'my-char-filter-label'});label.style.width='110px';label.style.flexShrink='0';var track=row.createEl('div',{cls:'rw-analysis-track'});var fill=track.createEl('div',{cls:'rw-analysis-fill'});fill.style.width=(x.count/Math.max(1,chapterRows[0].count)*100)+'%';row.createEl('span',{text:x.count+' 件',cls:'my-char-muted'});});
+        if(!chapterRows.length)chapterPanel.createEl('div',{text:'暂无章节关联事件。',cls:'my-char-empty'});
+
+        // 关系变化分析只统计已明确记录在 intimacyHistory 中的变更，不从当前关系状态反推历史。
+        analysisWrap.createEl('h4',{text:'人物关系变化记录',cls:'my-char-subsection-title'});
+        var historyRecords=(this.plugin._intimacyHistory||[]).filter(function(h){return h&&(h.recordKind==='relation_type'||h.recordKind==='relation_pair'||h.oldValue!==undefined||h.newValue!==undefined);});
+        var historyPanel=analysisWrap.createEl('div',{cls:'my-char-chart-panel rw-analysis-panel'});
+        var historyKinds=Object.create(null);historyRecords.forEach(function(h){var k=String(h.recordKind||'其他关系变更');historyKinds[k]=(historyKinds[k]||0)+1;});
+        historyPanel.createEl('div',{text:'已记录关系变化 '+historyRecords.length+' 条',cls:'rw-analysis-summary'});
+        historyPanel.createEl('p',{text:'统计来自关系/亲密度历史记录；没有历史记录的关系不会被推断为曾经发生变化。',cls:'my-char-muted'});
+        Object.keys(historyKinds).sort(function(a,b){return historyKinds[b]-historyKinds[a];}).forEach(function(k){historyPanel.createEl('div',{text:k+' · '+historyKinds[k]+' 条',cls:'rw-analysis-list-row'});});
+        if(!historyRecords.length)historyPanel.createEl('div',{text:'暂无可统计的关系变化历史。',cls:'my-char-empty'});
+
+        // 组织与阵营分析使用当前世界线已加载的有效状态。
+        analysisWrap.createEl('h4',{text:'世界观与组织结构概况',cls:'my-char-subsection-title'});
+        var orgPanel=analysisWrap.createEl('div',{cls:'my-char-chart-panel rw-analysis-panel'});
+        var memberships=this.orgMemberships||[], orgRels=this.orgRelations||[], territoryChanges=this.orgTerritoryChanges||[];
+        var memberCounts=Object.create(null);memberships.forEach(function(m){var org=String(m.organization||'未注明组织');memberCounts[org]=(memberCounts[org]||0)+1;});
+        orgPanel.createEl('div',{text:'阵营/组织 '+totalFactions+' 个 · 组织关系 '+orgRels.length+' 条 · 任职记录 '+memberships.length+' 条 · 领地变迁 '+territoryChanges.length+' 条',cls:'rw-analysis-summary'});
+        orgPanel.createEl('p',{text:'这里展示当前世界线已加载的组织关系、成员任职和领地记录数量；不把职位数量等同于组织规模，也不评价组织设定是否合理。',cls:'my-char-muted'});
+        Object.keys(memberCounts).sort(function(a,b){return memberCounts[b]-memberCounts[a];}).slice(0,8).forEach(function(org){orgPanel.createEl('div',{text:org+' · '+memberCounts[org]+' 条任职记录',cls:'rw-analysis-list-row'});});
+        if(!memberships.length&&!orgRels.length&&!territoryChanges.length)orgPanel.createEl('div',{text:'暂无组织任职、组织关系或领地变迁记录。',cls:'my-char-empty'});
 
         var reportBtn = container.createEl('button', { text: '📄 导出统计报告 (Markdown)' });
         reportBtn.className = 'my-char-btn-purple my-char-btn-block';
@@ -13024,10 +13953,19 @@ var QuickAddEventModal = /** @class */ (function (_super) {
         var secondaryRow = el.createEl('div', { cls: 'my-char-form-row' });
         secondaryRow.createEl('label', { text: '次标签（可多选）', cls: 'my-char-form-label' });
         var secondarySelect = secondaryRow.createEl('select', { cls: 'my-char-select' });
-        secondarySelect.multiple = true; secondarySelect.size = Math.min(5, Math.max(3, tags.length)); secondarySelect.style.minHeight='76px';
+        secondarySelect.multiple = true; secondarySelect.size = 1; secondarySelect.style.display='none';
         var secondaryTagsAvailable=getSecondaryEventTags(this.plugin);
-        secondaryTagsAvailable.forEach(function(t){ var op=secondarySelect.createEl('option',{text:t.label,value:t.value}); if(isEdit && (evt.secondaryTags||[]).indexOf(t.value)>=0) op.selected=true; });
-        var secondaryHint=secondaryRow.createEl('div',{text:'按住 Ctrl（Mac：⌘）可多选；次标签用于进一步细分事件。',cls:'my-char-muted'});
+        var secondaryChipBox=secondaryRow.createEl('div',{cls:'rw-event-secondary-chips'});
+        secondaryTagsAvailable.forEach(function(t){
+            var op=secondarySelect.createEl('option',{text:t.label,value:t.value});
+            if(isEdit && (evt.secondaryTags||[]).indexOf(t.value)>=0) op.selected=true;
+            var chip=secondaryChipBox.createEl('label',{cls:'rw-event-secondary-chip'});
+            var cb=chip.createEl('input',{type:'checkbox'}); cb.checked=op.selected;
+            chip.createEl('span',{text:t.label});
+            cb.addEventListener('change',function(){op.selected=cb.checked; chip.classList.toggle('is-selected',cb.checked);});
+            if(cb.checked) chip.classList.add('is-selected');
+        });
+        var secondaryHint=secondaryRow.createEl('div',{text:'可选多个；不设置也不影响事件保存。',cls:'my-char-muted'});
         var appearHint = tagRow.createEl('div', { cls: 'my-char-muted' });
         appearHint.style.cssText = 'font-size:12px;margin-top:4px;display:none;';
         var fieldLabel = this.plugin.settings.firstAppearFieldName || '正文首次出现';
@@ -13149,6 +14087,24 @@ var QuickAddEventModal = /** @class */ (function (_super) {
             designBtn.addEventListener('click', function () { new StoryDesignModal(self.app, self.plugin, self.view, evt).open(); });
             if (designCount) designRow.createEl('span', { text: '已有 ' + designCount + ' 份方案', cls: 'my-char-muted' });
         }
+
+        // 将事件编辑整理为「先写内容、其他信息按需展开」；仅调整 DOM 呈现，不改变字段与保存结构。
+        function makeEventSection(title, hint, rows, openByDefault) {
+            var details = el.createEl('details', { cls: 'rw-event-edit-section' });
+            if (openByDefault) details.open = true;
+            var summary = details.createEl('summary', { cls: 'rw-event-edit-summary' });
+            summary.createEl('span', { text: title });
+            if (hint) summary.createEl('small', { text: hint });
+            var body = details.createEl('div', { cls: 'rw-event-edit-section-body' });
+            rows.filter(Boolean).forEach(function(row) { body.appendChild(row); });
+            return details;
+        }
+        // 核心内容始终放在最前面，避免打开窗口先看到一长串分类字段。
+        el.insertBefore(eventRow, el.children[1] || null);
+        makeEventSection('归属与时间', '卷部、章节、场景与故事时间', [volRow, yearRow, monthRow, storyTimeRow], false);
+        makeEventSection('事件标签', '主标签与可选细分标签', [tagRow, secondaryRow], false);
+        makeEventSection('情节与来源', '事件集、情节线、伏笔状态及跨世界线来源', [eventSetRow, plotRow, statusRow, mergeRow, sourceWorldlineRow], false);
+        makeEventSection('章节关联与设计', '关联章节、按章节记录故事构思', [noteRow, typeof designRow !== 'undefined' ? designRow : null], false);
 
         var btnRow = el.createEl('div', { cls: 'my-char-form-actions' });
         var saveBtn = btnRow.createEl('button', { text: isEdit ? '💾 保存修改' : '添加到时间线', cls: 'my-char-view-btn' });
@@ -16392,12 +17348,26 @@ var RelationWeaverPlugin = /** @class */ (function (_super) {
         });
 
         var pluginRef = this;
+        var onChapterSourceChanged = function(file, oldPath) {
+            if (!file) return;
+            var folder = String(pluginRef.settings.chapterLibrary && pluginRef.settings.chapterLibrary.folder || '').replace(/^\/+|\/+$/g, '');
+            if (!folder) return;
+            var prefix = folder + '/';
+            var currentPath = String(file.path || '');
+            var previousPath = String(oldPath || '');
+            var isMarkdown = /\.md$/i.test(currentPath) || /\.md$/i.test(previousPath);
+            if (isMarkdown && (currentPath.indexOf(prefix) === 0 || previousPath.indexOf(prefix) === 0)) refreshCharView(pluginRef.app, { silent: true });
+        };
         this.registerEvent(this.app.vault.on('modify', function(file) {
             var charPath = getCharFullPath(pluginRef);
             var timelinePath = getTimelineFullPath(pluginRef);
             if (file.path === charPath || file.path === timelinePath) refreshCharView(pluginRef.app, { silent: true });
+            onChapterSourceChanged(file);
             // 世界线变更记录是插件生成的可读摘要，不作为结构化数据编辑入口。
         }));
+        this.registerEvent(this.app.vault.on('create', function(file) { onChapterSourceChanged(file); }));
+        this.registerEvent(this.app.vault.on('delete', function(file) { onChapterSourceChanged(file); }));
+        this.registerEvent(this.app.vault.on('rename', function(file, oldPath) { onChapterSourceChanged(file, oldPath); }));
         // 加载亲密度变化历史
         this._intimacyHistory = [];
         try {
@@ -17598,12 +18568,16 @@ MyView.prototype.renderDeskTab = function(container) {
     var visibleIds = {};
     visible.forEach(function (t) { visibleIds[t.id] = true; });
     var groups = [
-        { title: '人物与关系', desc: '管理角色档案、关系网络和情感变化', ids: ['chars', 'factions', 'relations', 'intimacy', 'graph'] },
-        { title: '故事结构', desc: '组织事件、伏笔、章节与人物时间轨迹', ids: ['timeline', 'plots', 'outline', 'chapterStatus', 'lifecycle'] },
-        { title: '世界设定与校验', desc: '维护世界规则，并检查设定之间的冲突', ids: ['world', 'continuity'] },
-        { title: '分析与辅助', desc: '查看数据概况、检索内容和管理资料', ids: ['dashboard', 'statistics', 'heatmap', 'search'] }
+        { title: '正在写作', desc: '打开当前正文，查看人物关系、前文经历与章节上下文', ids: ['writing'] },
+        { title: '人物与关系', desc: '人物档案、人物关系、生命周期与出场分析', ids: ['chars', 'relations', 'intimacy', 'lifecycle', 'heatmap'] },
+        { title: '阵营与世界观', desc: '管理阵营、组织、地点与其他世界设定', ids: ['factions', 'world'] },
+        { title: '故事结构', desc: '规划大纲、章节、事件与伏笔', ids: ['outline', 'structureMap', 'chapterStatus', 'plots'] },
+        { title: '时间与世界线', desc: '按故事时间查看事件并检查时间逻辑', ids: ['timeline', 'continuity'] },
+        { title: '图谱与分析', desc: '通过关系图谱和统计视图理解故事', ids: ['graph', 'statistics', 'dashboard'] },
+        { title: '工具与数据', desc: '跨模块搜索、备份与迁移', ids: ['search', 'importexport'] }
     ];
     var labels = {
+        writing: ['正在写作', '当前正文的上下文、人物关系与前文回顾', '✍️'],
         chars: ['人物档案', '人物资料、出场与生平', '👥'],
         factions: ['阵营管理', '势力、组织与人物归属', '🏰'],
         relations: ['人物关系', '查看关系网络与亲密度', '🔗'],
@@ -17612,6 +18586,7 @@ MyView.prototype.renderDeskTab = function(container) {
         timeline: ['时间线', '按年代浏览和编辑事件', '📅'],
         plots: ['伏笔管理', '追踪埋设、推进与回收', '🧵'],
         outline: ['故事大纲', '章节目录、三幕式与节拍', '📖'],
+        structureMap: ['小说结构地图', '按章节、情节线和故事时间浏览全书', '🗺️'],
         chapterStatus: ['章节情况', '当前正文的事件时间线、故事设计、人物、阵营与伏笔', '🗂️'],
         lifecycle: ['人物生命周期', '出生、出场与死亡时间轴', '⏳'],
         world: ['世界观资料库', '地点、道具、组织与规则', '🌍'],
@@ -17643,16 +18618,14 @@ MyView.prototype.renderDeskTab = function(container) {
         });
     });
 
-    var tools = ['importexport'].filter(function (id) { return !!visibleIds[id]; });
-    if (tools.length) {
+    var guideHint = container.createEl('div', { cls: 'rw-home-guide-hint' });
+    guideHint.createEl('span', { text: '第一次使用？点击页面顶部的 ?，查看新手入门：新建小说、配置 Markdown 文件夹和开始录入资料。' });
+
+    if (visibleIds.importexport) {
         var toolSection = container.createEl('section', { cls: 'rw-home-tools' });
-        toolSection.createEl('h3', { text: '工具箱' });
-        tools.forEach(function (id) {
-            var tool = toolSection.createEl('button', { text: '备份、导入与导出  ›', cls: 'rw-home-tool-link' });
-            tool.addEventListener('click', function () { self.tab = id; self.render(); });
-            var visualExport = toolSection.createEl('button', { text: '🖨️ 可视化成果导出中心  ›', cls: 'rw-home-tool-link' });
-            visualExport.addEventListener('click', function () { self.tab = id; self.render(); setTimeout(function(){var panel=self.containerEl&&self.containerEl.querySelector('.rw-export-center');if(panel)panel.scrollIntoView({behavior:'smooth',block:'start'});},80); });
-        });
+        toolSection.createEl('h3', { text: '快捷工具' });
+        var visualExport = toolSection.createEl('button', { text: '🖨️ 可视化成果导出中心  ›', cls: 'rw-home-tool-link' });
+        visualExport.addEventListener('click', function () { self.tab = 'importexport'; self.render(); setTimeout(function(){var panel=self.containerEl&&self.containerEl.querySelector('.rw-export-center');if(panel)panel.scrollIntoView({behavior:'smooth',block:'start'});},80); });
     }
 };
 MyView.prototype.renderDesk = MyView.prototype.renderDeskTab;
@@ -18091,7 +19064,7 @@ MyView.prototype.renderOutlineTab = function(container) {
             var card=list.createEl('details',{cls:'rw-outline-card'});card.open=false;outlineCards.push(card);
             var sum=card.createEl('summary');sum.createEl('strong',{text:sec.title});sum.createEl('span',{text:'展开内容',cls:'rw-outline-open-hint'});
             var body=card.createEl('div',{cls:'rw-outline-card-body'});
-            var sectionTools=body.createEl('div',{cls:'rw-module-actions'});var deleteSection=sectionTools.createEl('button',{text:'删除本章大纲',cls:'my-char-btn-ghost'});deleteSection.addEventListener('click',async function(ev){ev.preventDefault();ev.stopPropagation();if(!confirm('删除章节大纲「'+sec.title+'」？\n\n将删除该标题下的全部大纲内容及其事件关联；不会删除时间线事件或故事线设计。此操作不可自动撤销。'))return;try{var latest=await self.app.vault.read(file);var fresh=[],rr=/^##\s+(.+)\s*$/gm,mm2;while((mm2=rr.exec(latest)))fresh.push({title:mm2[1].trim(),start:mm2.index,end:rr.lastIndex});var target=fresh[sec.index];if(!target||target.title!==sec.title){var same=fresh.filter(function(x){return x.title===sec.title;});if(same.length===1)target=same[0];else{new obsidian.Notice('大纲结构已变化或存在同名章节，请刷新后重试');return;}}var end=fresh[fresh.indexOf(target)+1]?fresh[fresh.indexOf(target)+1].start:latest.length;var before=latest.slice(0,target.start);var after=latest.slice(end);var nextText=(before.replace(/\n+$/,'\n\n')+after.replace(/^\n+/, '')).replace(/\n{4,}/g,'\n\n\n');await self.app.vault.modify(file,nextText.trimEnd()+'\n');new obsidian.Notice('已删除章节大纲：'+sec.title);self.render();}catch(err){showUserError('删除章节大纲失败',err);}});
+            var sectionTools=body.createEl('div',{cls:'rw-module-actions'});var deleteSection=sectionTools.createEl('button',{text:'删除本章大纲',cls:'my-char-btn-ghost'});deleteSection.addEventListener('click',async function(ev){ev.preventDefault();ev.stopPropagation();if(!confirm('删除章节大纲「'+sec.title+'」？\n\n将删除该标题下的全部大纲内容及其事件关联；不会删除时间线事件或故事线设计。此操作可通过操作历史撤销。'))return;try{pushUndoSnapshot(self,'删除章节大纲：'+sec.title);var latest=await self.app.vault.read(file);var fresh=[],rr=/^##\s+(.+)\s*$/gm,mm2;while((mm2=rr.exec(latest)))fresh.push({title:mm2[1].trim(),start:mm2.index,end:rr.lastIndex});var target=fresh[sec.index];if(!target||target.title!==sec.title){var same=fresh.filter(function(x){return x.title===sec.title;});if(same.length===1)target=same[0];else{new obsidian.Notice('大纲结构已变化或存在同名章节，请刷新后重试');return;}}var end=fresh[fresh.indexOf(target)+1]?fresh[fresh.indexOf(target)+1].start:latest.length;var before=latest.slice(0,target.start);var after=latest.slice(end);var nextText=(before.replace(/\n+$/,'\n\n')+after.replace(/^\n+/, '')).replace(/\n{4,}/g,'\n\n\n');var oldLinks=deepCloneJson(self.plugin.settings.outlineEventLinks||{});var oldMarkdown=latest;try{await self.app.vault.modify(file,nextText.trimEnd()+'\n');var linkKey=rwOutlineEventLinkKey(outlinePath,sec.title);if(self.plugin.settings.outlineEventLinks)delete self.plugin.settings.outlineEventLinks[linkKey];await self.plugin.saveSettings();}catch(commitError){self.plugin.settings.outlineEventLinks=oldLinks;try{await self.plugin.saveSettings();}catch(settingsRollbackError){console.error('[故事大纲] 关联设置回滚失败',settingsRollbackError);}try{var currentOutline=await self.app.vault.read(file);if(currentOutline!==oldMarkdown)await self.app.vault.modify(file,oldMarkdown);}catch(fileRollbackError){console.error('[故事大纲] Markdown 回滚失败',fileRollbackError);}throw commitError;}new obsidian.Notice('已删除章节大纲及其事件关联：'+sec.title+'（可在操作历史中撤销）');self.render();}catch(err){showUserError('删除章节大纲失败',err);}});
             var linkedIds=rwGetOutlineLinkedEventIds(self.plugin,outlinePath,sec.title);
             var linkedEvents=(self.timeline||[]).filter(function(e){return rwOutlineEventMatchesSection(self.plugin.settings,e,sec.title,linkedIds);});
             var linkedBox=body.createEl('section',{cls:'rw-outline-linked-events'});
@@ -19274,7 +20247,7 @@ RelationWeaverPlugin.prototype.saveSettings = async function() {
     if (record) record.settings = rwCloneProjectSettings(this.settings);
     await this.saveData(rwProjectEnvelope(this));
 };
-RelationWeaverPlugin.prototype.createNovelProject = async function(name) {
+RelationWeaverPlugin.prototype._createNovelProjectUnlocked = async function(name) {
     name = String(name || '').trim();
     if (!name) throw new Error('请填写小说名称。');
     var id = rwCreateProjectId(), folder = rwProjectFolderName(name, id);
@@ -19330,7 +20303,13 @@ RelationWeaverPlugin.prototype.createNovelProject = async function(name) {
     }
     return record;
 };
-RelationWeaverPlugin.prototype.switchNovelProject = async function(projectId) {
+RelationWeaverPlugin.prototype.createNovelProject = function(name) {
+    var plugin = this;
+    return rwQueueNovelTransition(plugin, function() {
+        return plugin._createNovelProjectUnlocked(name);
+    });
+};
+RelationWeaverPlugin.prototype._switchNovelProjectUnlocked = async function(projectId) {
     if (!this._rwProjectSystem || projectId === this._rwProjectSystem.activeProjectId) return;
     var record = this._rwProjectSystem.projects.find(function(p){return p.id === projectId;});
     if (!record) throw new Error('找不到指定的小说项目。');
@@ -19354,6 +20333,14 @@ RelationWeaverPlugin.prototype.switchNovelProject = async function(projectId) {
     for (var li = 0; li < leaves.length; li++) {
         try { if (leaves[li].view && leaves[li].view.plugin === this) { await leaves[li].view.loadAllData({ silent: true }); leaves[li].view.render(); } } catch (reloadError) { console.error('[Relation Weaver] 切换小说后刷新工作台失败：', reloadError); }
     }
+};
+RelationWeaverPlugin.prototype.switchNovelProject = function(projectId) {
+    var plugin = this;
+    return rwQueueNovelTransition(plugin, function() {
+        // Re-check after earlier queued transitions have completed.
+        if (!plugin._rwProjectSystem || projectId === plugin._rwProjectSystem.activeProjectId) return;
+        return plugin._switchNovelProjectUnlocked(projectId);
+    });
 };
 // ============================================================
 // 🔥 热力图
@@ -19408,13 +20395,14 @@ function getSlotLabel(eventYear, granularity, eventMonth) {
 
 // ========== 热力图颜色 ==========
 function getHeatColor(count, maxCount) {
-    if (count === 0) return { bg: '#f0f0f0', text: '#bbb' };
+    if (count === 0) return { bg: 'var(--background-secondary)', text: 'var(--text-faint)' };
     var ratio = count / maxCount;
-    if (ratio < 0.2) return { bg: '#fff7e6', text: '#bf8f00' };
-    if (ratio < 0.4) return { bg: '#ffd591', text: '#d46b08' };
-    if (ratio < 0.6) return { bg: '#ffa940', text: '#d46b08' };
-    if (ratio < 0.8) return { bg: '#fa8c16', text: '#fff' };
-    return { bg: '#cf1322', text: '#fff' };
+    // 低饱和藕紫渐层：与插件的柔和编辑器视觉保持一致，避免警示色。
+    if (ratio < 0.2) return { bg: '#f1ebf1', text: '#746574' };
+    if (ratio < 0.4) return { bg: '#e2d5e2', text: '#665366' };
+    if (ratio < 0.6) return { bg: '#cdb9ce', text: '#554354' };
+    if (ratio < 0.8) return { bg: '#b49ab7', text: '#443447' };
+    return { bg: '#947797', text: '#ffffff' };
 }
 
 // ========== 构建热力图数据 ==========
@@ -19574,20 +20562,20 @@ MyView.prototype.renderHeatmap = function(container) {
     // ===== 标题 =====
     var titleRow = container.createEl('div');
     titleRow.className = 'my-char-faction-header';
-    titleRow.createEl('h3', { text: '🔥 出场热力图' });
+    titleRow.createEl('h3', { text: '人物出场分布' });
 
     var modeHint = titleRow.createEl('span');
     modeHint.className = 'my-char-muted';
-    if (this.heatmapMode === '集中') modeHint.textContent = '📋 集中视图 · 显示所有人物';
-    else if (this.heatmapMode === '单人') modeHint.textContent = '👤 单人深度视图 · 查看单个角色出场轨迹';
-    else modeHint.textContent = '👥 多人对比视图 · 对比多个角色出场频率';
+    if (this.heatmapMode === '集中') modeHint.textContent = '集中视图 · 浏览人物整体出场分布';
+    else if (this.heatmapMode === '单人') modeHint.textContent = '单人视图 · 查看角色出场轨迹';
+    else modeHint.textContent = '多人视图 · 对比角色出场频率';
 
     // ===== 工具栏 =====
     var toolbar = container.createEl('div');
     toolbar.className = 'my-char-heatmap-toolbar';
 
     // 模式切换
-    toolbar.createEl('span', { text: '📐 模式:', cls: 'my-char-filter-label' });
+    toolbar.createEl('span', { text: '视图', cls: 'my-char-filter-label' });
     var modeSelect = toolbar.createEl('select');
     modeSelect.className = 'my-char-select';
     var modes = ['集中', '单人', '多人'];
@@ -19755,12 +20743,12 @@ MyView.prototype.renderHeatmap = function(container) {
     // ===== 单人模式：人物选择器 =====
     if (this.heatmapMode === '单人') {
         var personRow = container.createEl('div');
-        personRow.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:8px 14px;background:#f0f7ff;border-radius:6px;flex-wrap:wrap;border-left:3px solid #4a90e2;';
+        personRow.className = 'my-char-heatmap-person-row'; personRow.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:8px 14px;border-radius:8px;flex-wrap:wrap;';
 
-        personRow.createEl('span', { text: '👤 选择人物:' }).style.cssText = 'font-size:13px;font-weight:bold;color:#4a90e2;';
+        personRow.createEl('span', { text: '选择人物' }).style.cssText = 'font-size:13px;font-weight:600;color:var(--text-muted);';
 
         var personSelect = personRow.createEl('select');
-        personSelect.style.cssText = 'flex:1;min-width:120px;padding:6px 12px;border:1px solid #4a90e2;border-radius:4px;font-size:13px;background:white;';
+        personSelect.className = 'my-char-select'; personSelect.style.cssText = 'flex:1;min-width:120px;';
 
         for (var ci = 0; ci < this.chars.length; ci++) {
             var opt = document.createElement('option');
@@ -19802,11 +20790,11 @@ if (this.heatmapMode === '多人') {
     }
 
     var multiRow = container.createEl('div');
-    multiRow.style.cssText = 'margin-bottom:12px;padding:10px 14px;background:#f5f0ff;border-radius:6px;border-left:3px solid #6c5ce7;';
+    multiRow.className = 'my-char-heatmap-multi-row'; multiRow.style.cssText = 'margin-bottom:12px;padding:10px 14px;border-radius:8px;';
 
     var multiHeader = multiRow.createEl('div');
     multiHeader.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;';
-    multiHeader.createEl('span', { text: '👥 已选对比人物 (' + this.heatmapSelectedPeople.length + '人):' }).style.cssText = 'font-size:13px;font-weight:bold;color:#6c5ce7;';
+    multiHeader.createEl('span', { text: '已选对比人物（' + this.heatmapSelectedPeople.length + '人）' }).style.cssText = 'font-size:13px;font-weight:600;color:var(--text-muted);';
 
     // 已选人物标签（可点击移除）
     var selectedContainer = multiRow.createEl('div');
@@ -19821,7 +20809,7 @@ if (this.heatmapMode === '多人') {
         for (var si2 = 0; si2 < self.heatmapSelectedPeople.length; si2++) {
             var tag = selectedContainer.createEl('span');
             tag.textContent = '✕ ' + self.heatmapSelectedPeople[si2];
-            tag.style.cssText = 'padding:3px 12px;background:#6c5ce7;color:white;border-radius:14px;font-size:12px;cursor:pointer;';
+            tag.style.cssText = 'padding:3px 12px;background:var(--interactive-accent);color:var(--text-on-accent);border-radius:14px;font-size:12px;cursor:pointer;';
             (function(idx) {
                 tag.addEventListener('click', function() {
                     self.heatmapSelectedPeople.splice(idx, 1);
@@ -19835,7 +20823,7 @@ if (this.heatmapMode === '多人') {
     var addRow = multiRow.createEl('div');
     addRow.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%;';
 
-    addRow.createEl('span', { text: '➕ 搜索添加:' }).style.cssText = 'font-size:12px;color:#666;';
+    addRow.createEl('span', { text: '搜索添加' }).style.cssText = 'font-size:12px;color:var(--text-muted);';
 
     var personSearchInput = addRow.createEl('input', { type: 'text', placeholder: '输入人物名搜索...' });
     personSearchInput.style.cssText = 'flex:1;min-width:150px;padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:12px;';
@@ -19917,7 +20905,7 @@ if (this.heatmapMode === '多人') {
 
     // 清空所有
     var clearAllBtn = addRow.createEl('button', { text: '清空所有' });
-    clearAllBtn.style.cssText = 'padding:3px 12px;background:#e74c3c;color:white;border:none;border-radius:4px;cursor:pointer;font-size:11px;';
+    clearAllBtn.style.cssText = 'padding:3px 12px;background:var(--background-modifier-hover);color:var(--text-muted);border:1px solid var(--background-modifier-border);border-radius:6px;cursor:pointer;font-size:11px;';
     clearAllBtn.addEventListener('click', function() {
         self.heatmapSelectedPeople = [];
         self.renderHeatmap(container);
@@ -19956,25 +20944,25 @@ if (this.heatmapMode === '多人') {
 
     // ===== 绘制表格 =====
     var tableWrapper = container.createEl('div');
-    tableWrapper.style.cssText = 'overflow-x:auto;margin-bottom:10px;border:1px solid #e8e8e8;border-radius:8px;background:white;';
+    tableWrapper.className = 'my-char-heatmap-table-wrap'; tableWrapper.style.cssText = 'overflow-x:auto;margin-bottom:10px;border:1px solid var(--background-modifier-border);border-radius:10px;background:var(--background-primary);';
 
     var table = tableWrapper.createEl('table');
-    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;';
+    table.className = 'my-char-heatmap-table'; table.style.cssText = 'width:100%;border-collapse:separate;border-spacing:2px;font-size:12px;';
 
     // ===== 表头 =====
     var thead = table.createEl('thead');
     var headerRow = thead.createEl('tr');
-    headerRow.style.cssText = 'background:linear-gradient(135deg,#f0f4ff,#e8edf5);';
+    headerRow.style.cssText = 'background:var(--background-secondary);';
 
     var thName = headerRow.createEl('th');
     thName.textContent = this.heatmapMode === '单人' ? '👤 角色' : (this.heatmapMode === '多人' ? '👥 角色' : '👤 人物');
-    thName.style.cssText = 'padding:8px 12px;text-align:left;font-weight:bold;position:sticky;left:0;background:#f0f4ff;z-index:2;border-bottom:2px solid #d0d7e5;min-width:80px;';
+    thName.style.cssText = 'padding:10px 12px;text-align:left;font-weight:600;position:sticky;left:0;background:var(--background-secondary);z-index:2;border-bottom:1px solid var(--background-modifier-border);min-width:90px;color:var(--text-muted);';
 
     for (var si3 = 0; si3 < data.timeSlots.length; si3++) {
         var slot = data.timeSlots[si3];
         var th = headerRow.createEl('th');
         th.textContent = slot.label;
-        th.style.cssText = 'padding:6px 8px;text-align:center;font-weight:bold;font-size:10px;border-bottom:2px solid #d0d7e5;cursor:pointer;min-width:32px;';
+        th.style.cssText = 'padding:8px 6px;text-align:center;font-weight:600;font-size:10px;border-bottom:1px solid var(--background-modifier-border);cursor:pointer;min-width:34px;color:var(--text-muted);';
         (function(year) {
             th.addEventListener('click', function() {
                 self.selectedTag = '';
@@ -19996,14 +20984,14 @@ if (this.heatmapMode === '多人') {
         var rowData = data.rows[ri];
         var tr = tbody.createEl('tr');
         if (ri % 2 === 0) {
-            tr.style.background = '#fafcff';
+            tr.style.background = 'var(--background-primary)';
         }
 
         var tdName = tr.createEl('td');
-        tdName.style.cssText = 'padding:4px 10px;font-weight:bold;white-space:nowrap;position:sticky;left:0;background:' + (ri % 2 === 0 ? '#fafcff' : 'white') + ';z-index:1;border-bottom:1px solid #f0f0f0;cursor:pointer;font-size:13px;';
+        tdName.style.cssText = 'padding:7px 10px;font-weight:600;white-space:nowrap;position:sticky;left:0;background:var(--background-primary);z-index:1;border-bottom:1px solid var(--background-modifier-border);cursor:pointer;font-size:13px;';
 
         var nameSpan = tdName.createEl('span', { text: rowData.name });
-        nameSpan.style.cssText = 'color:#2c3e50;';
+        nameSpan.style.cssText = 'color:var(--text-normal);';
 
         var totalCount = 0;
         for (var key in rowData.counts) {
@@ -20030,10 +21018,10 @@ for (var si5 = 0; si5 < data.timeSlots.length; si5++) {
 
             var td = tr.createEl('td');
             td.textContent = count2 > 0 ? count2 : '';
-            td.style.cssText = 'text-align:center;padding:6px 2px;background:' + color.bg + ';color:' + color.text + ';font-weight:bold;font-size:12px;border-bottom:1px solid #f0f0f0;cursor:pointer;min-width:28px;';
+            td.className = 'my-char-heatmap-cell'; td.style.cssText = 'text-align:center;padding:7px 3px;background:' + color.bg + ';color:' + color.text + ';font-weight:600;font-size:12px;border:1px solid rgba(120,100,120,.08);cursor:pointer;min-width:30px;border-radius:5px;';
 
             if (count2 > 0) {
-                td.style.borderRadius = '3px';
+                td.style.borderRadius = '5px';
                 (function(charName, year, cnt) {
                     td.addEventListener('mouseenter', function(e) {
                         var events = [];
@@ -20065,9 +21053,9 @@ for (var si5 = 0; si5 < data.timeSlots.length; si5++) {
 
     var statsLeft = footer.createEl('div');
     statsLeft.className = 'my-char-chip-list'; statsLeft.style.fontSize = '12px';
-    statsLeft.createEl('span', { text: '👥 显示 ' + data.rows.length + ' 人' });
-    statsLeft.createEl('span', { text: '📅 ' + data.timeSlots.length + ' 个时间段' });
-    statsLeft.createEl('span', { text: '🔥 最大出场 ' + maxCount + ' 次' });
+    statsLeft.createEl('span', { text: '显示 ' + data.rows.length + ' 人' });
+    statsLeft.createEl('span', { text: data.timeSlots.length + ' 个时间段' });
+    statsLeft.createEl('span', { text: '最高 ' + maxCount + ' 次' });
 
     // 分页（仅集中模式）
     if (this.heatmapMode === '集中') {
@@ -20119,14 +21107,14 @@ for (var si5 = 0; si5 < data.timeSlots.length; si5++) {
     // ===== 图例 =====
     var legend = container.createEl('div');
     legend.className = 'my-char-heatmap-legend';
-    legend.createEl('span', { text: '🎨 热度图例:', cls: 'my-char-filter-label' });
+    legend.createEl('span', { text: '出场频率', cls: 'my-char-filter-label' });
 
     var legendItems = [
-        { label: '0次', color: '#f0f0f0', textColor: '#bbb' },
-        { label: '低 (1-2次)', color: '#fff7e6', textColor: '#bf8f00' },
-        { label: '中 (3-4次)', color: '#ffd591', textColor: '#d46b08' },
-        { label: '高 (5-7次)', color: '#ffa940', textColor: '#d46b08' },
-        { label: '极高 (8+次)', color: '#cf1322', textColor: '#fff' }
+        { label: '无', color: 'var(--background-secondary)', textColor: 'var(--text-faint)' },
+        { label: '较少', color: '#f1ebf1', textColor: '#746574' },
+        { label: '一般', color: '#e2d5e2', textColor: '#665366' },
+        { label: '较多', color: '#cdb9ce', textColor: '#554354' },
+        { label: '频繁', color: '#947797', textColor: '#ffffff' }
     ];
     for (var li = 0; li < legendItems.length; li++) {
         var item = legendItems[li];
@@ -20135,7 +21123,7 @@ for (var si5 = 0; si5 < data.timeSlots.length; si5++) {
         legend.createEl('span', { text: item.label, cls: 'my-char-muted' }); legend.lastChild.style.marginRight = '6px'; legend.lastChild.style.fontSize = '10px';
     }
 
-    var hint = legend.createEl('span', { text: '💡 点击表头年份查看事件 · 点击人物名查看详情 · 悬停数字查看具体事件' });
+    var hint = legend.createEl('span', { text: '点击时间段查看事件 · 点击人物名查看详情 · 悬停数字查看具体事件' });
     hint.className = 'my-char-muted'; hint.style.fontSize = '10px'; hint.style.marginLeft = 'auto';
 };
 
