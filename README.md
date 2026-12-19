@@ -5,7 +5,7 @@
 Characters · Relationships · Factions · Organizations · Positions · Territories · Timeline · Chapters · Foreshadowing · Story Logic Checks · Worldbuilding · Story Outline
 
 - **Plugin ID:** `relation-weaver`
-- **Current Version:** `3.80.4`
+- **Current Version:** `3.89.13`
 - **Author:** [guilier](https://github.com/guilier)
 - **Repository:** https://github.com/guilier/relation-weaver
 - **License:** MIT
@@ -45,6 +45,7 @@ The plugin uses the current Obsidian Vault as its workspace, works with Markdown
 | **人物任职履历** / Character Appointment History | 记录加入、任职、晋升、调任、退出、被逐、叛变、投诚、组织解散等变化；支持正式任命、代理、暂代、留任、荣誉头衔和临时委派等任职性质 / Records joins, appointments, promotions, transfers, exits, expulsions, defections, surrenders, organizational dissolutions, and more; supports appointment natures such as formal, acting, temporary, retained, honorary, and ad hoc | 追踪人物在不同时期的所属组织、职位与身份变化 / Track a character's organizations, positions, and identity changes across periods |
 | **领地与地域** / Territories & Regions | 独立记录领地取得、占领、收复、割让、失守、归还、独立和合并等变迁；记录原归属、新归属、生效时间、关联事件与说明 / Independently records territory changes such as acquisition, occupation, recapture, cession, loss, return, independence, and merger; records former owner, new owner, effective time, related events, and notes | 管理国家疆域、家族领地、城池和势力控制范围 / Manage national borders, family domains, cities, and spheres of control |
 | **故事时间线** / Story Timeline | 按故事时间组织事件；支持事件标签、情节线状态、搜索筛选、人物速查、时间点概览、当前时间过滤、阵营颜色同步和长正文折叠 / Organizes events by story time; supports event tags, plotline status, search filtering, character quick reference, time-point overview, current-time filtering, faction color sync, and long-body collapsing | 整理跨章节事件、战争进程和人物经历 / Organize cross-chapter events, war progress, and character experiences |
+| **故事日历** / Story Calendar | 综合创作工作台，包含故事日历、时间分布、故事分析和故事节奏四个视图。故事日历用于查看和管理故事事件及人物活动；时间分布通过堆叠柱状图、多系列折线图和总量面积图观察不同资料类型的时间分布；故事分析提供资料总量、时间完整度、持续事件等必要统计，以及资料类型构成、数量比较和原始资料跳转；故事节奏通过记录密度折线图、多情节线推进对比和作者已标注冲突等级的变化曲线，辅助观察故事推进情况。 / An integrated creative workbench with four views: Story Calendar, Time Distribution, Story Analysis, and Story Rhythm. The calendar is used to view and manage story events and character activities. Time Distribution provides stacked bar, multi-series line, and total area charts to examine how different data categories are distributed over story time. Story Analysis offers essential statistics such as total records, time coverage, and duration-based records, together with category composition, count comparisons, and navigation to source records. Story Rhythm uses a record-density line chart, plotline activity comparisons, and a chart of author-entered conflict levels to help examine narrative progression. | 管理故事时间、观察不同资料的时间分布、快速掌握资料构成，并辅助分析情节线活动和故事推进节奏。 / Manage story time, explore the temporal distribution of story materials, review data composition, and examine plotline activity and narrative pacing. |
 | **自定义故事历法** / Custom Story Calendar | 自定义岁首月份和月份名称；识别正月、冬月、腊月、中文数字月份、阿拉伯数字月份、ISO 日期及自定义月份；统一处理故事年归属与时间排序 / Customizes the first month of the year and month names; recognizes first month, winter month, twelfth month, Chinese numeral months, Arabic numeral months, ISO dates, and custom months; uniformly handles story-year attribution and time sorting | 古代、架空历史、奇幻及自定义纪年体系 / Ancient, alternate-history, fantasy, and custom chronological systems |
 | **公元前 / 公元后纪年** / BCE / CE Chronology | 识别 BCE / CE 日期并按历史时间顺序比较；统一用于事件排序、人物生卒、年龄、关系有效期和组织任职等时间判断 / Recognizes BCE/CE dates and compares them in historical chronological order; uniformly used for event sorting, character birth/death, age, relationship validity, organizational appointments, and other temporal judgments | 古代历史、跨纪元和架空历史故事 / Ancient history, cross-era, and alternate-history stories |
 | **人物生命周期** / Character Lifecycle | 结合出生、首次出场和死亡字段查看人物生命时间轴；首次出场可读取章节库中的故事时间 / Displays a character's life timeline using birth, first appearance, and death fields; first appearance can read story time from the chapter library | 检查人物年龄、出场阶段与生命节点 / Check character age, appearance stages, and life milestones |
@@ -64,13 +65,49 @@ The plugin uses the current Obsidian Vault as its workspace, works with Markdown
 | **撤销 / 重做** / Undo / Redo | 对已接入操作历史的模块提供撤销栈与重做栈；覆盖范围随版本持续扩展 / Provides undo and redo stacks for modules integrated with operation history; coverage expands with each version | 误操作后的快速恢复 / Quickly recover from accidental operations |
 | **自由浮动工作台** / Free-Floating Workbench | 支持固定、自由浮动及混合布局；窗口可拖动、调整大小、吸附、置顶、最小化、最大化和关闭；支持场景预设与状态保存 / Supports fixed, free-floating, and mixed layouts; windows can be dragged, resized, snapped, pinned, minimized, maximized, and closed; supports scene presets and state saving | 同时查看人物、组织、时间线和图谱等多个工作模块 / View multiple work modules such as characters, organizations, timelines, and graphs at the same time |
 
-> 说明：功能地图描述的是当前版本所包含的主要工作流。部分能力由多个版本逐步完善；并非所有功能都在 3.48.5 首次新增。各模块的具体字段和可用操作以当前插件界面为准。
 >
 > Note: The feature map describes the main workflows included in the current version. Some capabilities were refined across multiple versions; not all features were first introduced in 3.48.5. Specific fields and available operations in each module are subject to the current plugin interface.
+
+### 3.89.13 故事日历分析工作台升级 / Story Calendar Analysis Workbench
+
+本版本重点完善故事日历中的三个分析视图：时间分布、故事分析和故事节奏。原有「故事日历」视图的核心使用方式保持不变。本次升级旨在让故事日历同时承担时间管理、资料概览和叙事节奏辅助分析的工作。
+
+This release improves the three analytical views within Story Calendar: Time Distribution, Story Analysis, and Story Rhythm. The core workflow of the existing Story Calendar view remains unchanged. The goal is to bring time management, data overview, and narrative-rhythm exploration together in one workbench.
+
+**时间分布 / Time Distribution**
+
+- 新增堆叠柱状图，用于查看各时间单位内不同资料类型的数量构成。/ Adds a stacked bar chart to show the composition of data categories within each time unit.
+- 新增多系列折线图，用于比较不同资料类型随故事时间变化的记录数量。/ Adds a multi-series line chart to compare record counts across data categories over story time.
+- 新增总量面积图，用于观察全部资料记录量随时间变化的总体趋势。/ Adds a total area chart to show how the overall volume of records changes over time.
+- 支持按图表数据点或柱形跳转到对应故事时间。/ Chart points and bars can be used to navigate to the corresponding story time.
+- 时间统计遵循当前世界线历法和所选时间粒度；持续事件按起始时间计入发生量，不会在每个覆盖时间单位重复计数。精度不足或待定的资料不会被强行分配到更细粒度。/ Time statistics follow the active worldline calendar and selected time granularity. Ongoing events are counted by their start time rather than repeatedly in every covered time unit. Records with insufficient or uncertain date precision are not forcibly assigned to a finer granularity.
+
+**故事分析 / Story Analysis**
+
+- 精简为必要统计、资料类型概览和快速导航，减少与人物、关系、组织、时间线等原有模块的内容重复。/ Streamlines the view around essential statistics, data-category overviews, and quick navigation, reducing duplication with existing character, relationship, organization, and timeline modules.
+- 展示资料总量、有时间资料、待确定时间和持续事件等统计。/ Shows statistics including total records, records with time information, records with undetermined time, and duration-based records.
+- 使用环形图展示资料类型构成，并通过横向条形图比较不同类别的资料数量。/ Uses a doughnut chart to show category composition and horizontal bars to compare record counts across categories.
+- 点击资料类别或数量，可展开对应原始资料并继续定位，不另行复制人物档案、关系详情或章节内容。/ Selecting a category or count expands the corresponding source records for navigation, without duplicating character profiles, relationship details, or chapter content.
+
+**故事节奏 / Story Rhythm**
+
+- 以折线图展示所选时间粒度下各时间单位的新增记录数量，辅助观察故事资料记录的密集与疏缓。/ Uses a line chart to show the number of newly recorded items in each time unit at the selected time granularity, helping reveal denser and quieter periods in the recorded story material.
+- 根据已有事件中的情节线名称，提供多情节线推进节点数量对比；最多展示记录数量较多的六条情节线。/ Compares the number of recorded progression nodes across plotlines using plotline names already present in events; up to six plotlines with the most records are displayed.
+- 对资料中明确填写为数字的冲突等级，展示作者标注值的时间变化；不会自动推测或补充冲突评分。/ Displays the time-based changes in conflict levels explicitly entered as numbers by the author; it does not infer or generate conflict scores.
+- 故事节奏曲线反映资料记录密度，不直接等同于冲突强度、高潮判断或作品质量。当前版本不会擅自判断故事阶段，也不会仅凭事件数量推断高潮。/ The rhythm curve reflects record density; it is not a direct measure of conflict intensity, a climax detector, or an evaluation of writing quality. This version does not automatically assign story stages or infer a climax from event counts alone.
+
+**整体定位 / Overall Direction**
+
+故事日历定位为综合创作工作台：故事日历负责时间管理，时间分布负责宏观时间结构观察，故事分析负责必要统计和原始资料导航，故事节奏负责通过时间序列与情节线记录辅助观察叙事推进。
+
+Story Calendar is positioned as an integrated creative workbench: the calendar handles time management, Time Distribution explores the broader temporal structure, Story Analysis provides essential statistics and navigation to source records, and Story Rhythm uses time-series and plotline records to help examine narrative progression.
+
 ### 3.68.6 管理多本小说
+
 此版本修复多世界线渲染，并增加管理多本小说。
 
 ### 3.51.2 增加多事件线支持
+
 此版本适用于重生文/无限流等小说大纲需要。
 
 ### 3.48.5 版本演进与功能对照 / Version Evolution & Feature Comparison
@@ -241,7 +278,7 @@ All check results are hints and will not automatically modify character, relatio
 3. 将上述三个文件放入该文件夹。/ Place the three files into that folder.
 4. 在 Obsidian 设置 → 第三方插件中启用插件；升级时可关闭后重新启用，必要时重启 Obsidian。/ Enable the plugin in Obsidian Settings → Third-party plugins; when upgrading, you can disable and re-enable it, and restart Obsidian if necessary.
 
-#### 从旧版本升级到 3.48.5 / Upgrading from an Older Version to 3.48.5
+#### 从旧版本升级 / Upgrading from an Older Version
 
 升级前建议备份：/ It is recommended to back up the following before upgrading:
 
@@ -251,9 +288,7 @@ All check results are hints and will not automatically modify character, relatio
 - 在设置中自定义资料文件路径下的相关 Markdown / JSON 文件；/ Relevant Markdown/JSON files under custom data paths configured in settings;
 - 如果曾启用图谱同步，相关图谱节点笔记也应一并备份。/ If graph sync was enabled, related graph node notes should also be backed up.
 
-3.48.5 的组织关系图谱修复不要求迁移数据，不修改人物、阵营及组织关系的数据结构，也不改变现有 Markdown 数据格式。升级时请保留原有数据文件，不要将其与插件程序文件一并删除。
-
-The organization relationship graph fixes in 3.48.5 require no data migration, do not modify the data structures of characters, factions, or organizational relationships, and do not change existing Markdown data formats. When upgrading, please retain your existing data files and do not delete them together with plugin program files.
+> 历史版本说明：3.48.5 的组织关系图谱修复不要求迁移数据，不修改人物、阵营及组织关系的数据结构，也不改变现有 Markdown 数据格式。该说明属于历史版本信息，保留原文供参考，不构成 3.89.13 的升级要求。
 
 ### 兼容性与已知限制 / Compatibility & Known Limitations
 
