@@ -1,9 +1,9 @@
 {
   "id": "relation-weaver",
   "name": "Relation Weaver",
-  "version": "3.80.4",
+  "version": "3.89.13",
   "minAppVersion": "1.4.0",
-  "description": "事件集结构地图与时间线整理优化。",
+  "description": "扩展故事日历分析工作台：时间分布多图表、故事分析精简统计与故事节奏折线图。",
   "author": "guilier",
   "isDesktopOnly": false
 }
