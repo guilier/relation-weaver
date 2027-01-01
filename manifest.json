@@ -1,9 +1,9 @@
 {
   "id": "relation-weaver",
   "name": "Relation Weaver",
-  "version": "3.89.13",
+  "version": "3.89.64",
   "minAppVersion": "1.4.0",
-  "description": "扩展故事日历分析工作台：时间分布多图表、故事分析精简统计与故事节奏折线图。",
+  "description": "移除正在写作页面的时间解析诊断面板，保留统一世界线日历解析",
   "author": "guilier",
   "isDesktopOnly": false
 }
