@@ -4,6 +4,154 @@ function __extends(d, b) {
     d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
 }var obsidian = require('obsidian');
 
+// 3.89.40 hotfix: 顶层年号提示函数，供人物/组织/时间线等各个视图方法共同调用。
+function rwAppendEraHint(plugin, rawTime, polity, manualEraId) {
+    var raw = String(rawTime || '');
+    if (!raw) return raw;
+    function chineseNumber(n) {
+        n = Math.floor(Math.abs(Number(n) || 0));
+        var d = ['零','一','二','三','四','五','六','七','八','九'];
+        if (n < 10) return d[n];
+        if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
+        if (n < 100) return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
+        return String(n);
+    }
+    function monthNumber(token) {
+        if (!token) return 0;
+        var t = String(token).replace(/月$/, '');
+        if (t === '正') return 1;
+        if (t === '冬') return 11;
+        if (t === '腊') return 12;
+        if (/^\d+$/.test(t)) return Number(t);
+        var nums = {'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12};
+        if (nums[t]) return nums[t];
+        if (/^[一二两三四五六七八九]十[一二三四五六七八九]?$/.test(t)) {
+            var a = t.split('十'); return (a[0] ? nums[a[0]] * 10 : 10) + (a[1] ? nums[a[1]] : 0);
+        }
+        return 0;
+    }
+    function labelFor(value) {
+        var text = String(value || '').trim();
+        if (!text) return '';
+        var parsed = typeof parseHistoricalDate === 'function' ? parseHistoricalDate(text) : null;
+        if (!parsed || parsed.year == null) return '';
+        var world = typeof rwGetActiveWorldline === 'function' ? rwGetActiveWorldline(plugin) : null;
+        var cfg = world && typeof rwGetWorldlineCalendarConfig === 'function' ? rwGetWorldlineCalendarConfig(plugin, world) : (world && world.calendarConfig);
+        var records = cfg && Array.isArray(cfg.eraRecords) ? cfg.eraRecords : [];
+        if (!records.length) return '';
+        var year = Number(parsed.year);
+        var monthMatch = text.match(/年\s*([零〇一二两三四五六七八九十廿卅\d正冬腊]+月)/);
+        var month = monthMatch ? monthNumber(monthMatch[1]) : 0;
+        var key = year * 100 + month;
+        var matches = records.filter(function(rec) {
+            if (!rec || !rec.name) return false;
+            var st = typeof parseHistoricalDate === 'function' ? parseHistoricalDate(String(rec.startYear || '')) : null;
+            if (!st || st.year == null) return false;
+            var en = rec.endYear ? parseHistoricalDate(String(rec.endYear)) : null;
+            var start = Number(st.year) * 100;
+            var end = en && en.year != null ? Number(en.year) * 100 + 99 : Infinity;
+            if (key < start || key > end) return false;
+            if (polity && rec.polity && String(polity).trim() !== String(rec.polity).trim()) return false;
+            if (manualEraId && rec.id !== manualEraId) return false;
+            return true;
+        });
+        if (matches.length !== 1) return '';
+        var rec = matches[0];
+        var startParsed = parseHistoricalDate(String(rec.startYear || ''));
+        var elapsed = Math.abs(year - Number(startParsed.year)) + 1;
+        var yearText = elapsed === 1 ? '元年' : chineseNumber(elapsed) + '年';
+        var monthText = '';
+        if (month) {
+            var rawMonth = monthMatch[1].replace(/月$/, '');
+            monthText = (rawMonth === '正' || rawMonth === '冬' || rawMonth === '腊') ? rawMonth + '月' : chineseNumber(month) + '月';
+        }
+        return rec.name + yearText + monthText;
+    }
+    var range = raw.match(/^(.+?)\s*(至|到|—|–|~|～)\s*(.+)$/);
+    if (range) {
+        var left = labelFor(range[1]), right = labelFor(range[3]);
+        var hint = left && right ? '（' + left + '至' + right + '）' : (left ? '（' + left + '）' : (right ? '（' + right + '）' : ''));
+        return raw + hint;
+    }
+    var label = labelFor(raw);
+    return label ? raw + '（' + label + '）' : raw;
+}
+
+
+// 3.89.40 hotfix: 顶层年号提示函数，供人物/组织/时间线等各个视图方法共同调用。
+function rwAppendEraHint(plugin, rawTime, polity, manualEraId) {
+    var raw = String(rawTime || '');
+    if (!raw) return raw;
+    function chineseNumber(n) {
+        n = Math.floor(Math.abs(Number(n) || 0));
+        var d = ['零','一','二','三','四','五','六','七','八','九'];
+        if (n < 10) return d[n];
+        if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
+        if (n < 100) return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
+        return String(n);
+    }
+    function monthNumber(token) {
+        if (!token) return 0;
+        var t = String(token).replace(/月$/, '');
+        if (t === '正') return 1;
+        if (t === '冬') return 11;
+        if (t === '腊') return 12;
+        if (/^\d+$/.test(t)) return Number(t);
+        var nums = {'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12};
+        if (nums[t]) return nums[t];
+        if (/^[一二两三四五六七八九]十[一二三四五六七八九]?$/.test(t)) {
+            var a = t.split('十'); return (a[0] ? nums[a[0]] * 10 : 10) + (a[1] ? nums[a[1]] : 0);
+        }
+        return 0;
+    }
+    function labelFor(value) {
+        var text = String(value || '').trim();
+        if (!text) return '';
+        var parsed = typeof parseHistoricalDate === 'function' ? parseHistoricalDate(text) : null;
+        if (!parsed || parsed.year == null) return '';
+        var world = typeof rwGetActiveWorldline === 'function' ? rwGetActiveWorldline(plugin) : null;
+        var cfg = world && typeof rwGetWorldlineCalendarConfig === 'function' ? rwGetWorldlineCalendarConfig(plugin, world) : (world && world.calendarConfig);
+        var records = cfg && Array.isArray(cfg.eraRecords) ? cfg.eraRecords : [];
+        if (!records.length) return '';
+        var year = Number(parsed.year);
+        var monthMatch = text.match(/年\s*([零〇一二两三四五六七八九十廿卅\d正冬腊]+月)/);
+        var month = monthMatch ? monthNumber(monthMatch[1]) : 0;
+        var key = year * 100 + month;
+        var matches = records.filter(function(rec) {
+            if (!rec || !rec.name) return false;
+            var st = typeof parseHistoricalDate === 'function' ? parseHistoricalDate(String(rec.startYear || '')) : null;
+            if (!st || st.year == null) return false;
+            var en = rec.endYear ? parseHistoricalDate(String(rec.endYear)) : null;
+            var start = Number(st.year) * 100;
+            var end = en && en.year != null ? Number(en.year) * 100 + 99 : Infinity;
+            if (key < start || key > end) return false;
+            if (polity && rec.polity && String(polity).trim() !== String(rec.polity).trim()) return false;
+            if (manualEraId && rec.id !== manualEraId) return false;
+            return true;
+        });
+        if (matches.length !== 1) return '';
+        var rec = matches[0];
+        var startParsed = parseHistoricalDate(String(rec.startYear || ''));
+        var elapsed = Math.abs(year - Number(startParsed.year)) + 1;
+        var yearText = elapsed === 1 ? '元年' : chineseNumber(elapsed) + '年';
+        var monthText = '';
+        if (month) {
+            var rawMonth = monthMatch[1].replace(/月$/, '');
+            monthText = (rawMonth === '正' || rawMonth === '冬' || rawMonth === '腊') ? rawMonth + '月' : chineseNumber(month) + '月';
+        }
+        return rec.name + yearText + monthText;
+    }
+    var range = raw.match(/^(.+?)\s*(至|到|—|–|~|～)\s*(.+)$/);
+    if (range) {
+        var left = labelFor(range[1]), right = labelFor(range[3]);
+        var hint = left && right ? '（' + left + '至' + right + '）' : (left ? '（' + left + '）' : (right ? '（' + right + '）' : ''));
+        return raw + hint;
+    }
+    var label = labelFor(raw);
+    return label ? raw + '（' + label + '）' : raw;
+}
+
+
 // Relation Weaver 作者赞助入口：仅打开作者提供的公开爱发电主页，不处理或收集任何支付信息。
 var RW_SPONSOR_URL = 'https://afdian.com/a/guilier';
 function rwOpenSponsorPage() {
@@ -175,7 +323,7 @@ function buildTimelineOverview(events, parseDate) {
         buckets[sortKey].count++;
     });
     var rows = Object.keys(buckets).map(function(k) { return { label:buckets[k].label, count:buckets[k].count, numeric:buckets[k].numeric }; });
-    rows.sort(function(a,b) { if(a.numeric===null) return b.numeric===null ? a.label.localeCompare(b.label) : 1; if(b.numeric===null) return -1; return a.numeric-b.numeric; });
+    rows.sort(function(a,b) { if(a.numeric===null || b.numeric===null) { if(a.numeric===null && b.numeric===null) return 0; return a.numeric===null ? 1 : -1; } return a.numeric-b.numeric; });
     return { rows: rows, total: (events||[]).length, unknown: unknown, max: rows.reduce(function(m,x){return Math.max(m,x.count);},0) };
 }
 var timelineModel = { buildTimelineOverview: buildTimelineOverview };
@@ -377,7 +525,7 @@ function emptyWorldData() {
 
 function parseChineseNumeral(str) {
     if (str == null) return null;
-    var s = String(str).trim();
+    var s = String(str).trim().replace(/公元\s+前/g, '公元前');
     if (!s) return null;
     if (/^\d+$/.test(s)) return parseInt(s, 10);
     var map = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -467,27 +615,99 @@ function rwResolveChapterRecord(settings, reference) {
 function rwParseChapterTimeRange(raw) {
     var value = String(raw == null ? '' : raw).trim();
     if (!value) return null;
-    var m = value.match(/^(公元前\s*\d+\s*年|公元\s*\d+\s*年|前\s*\d+\s*年|\d+\s*年)\s*(\d{1,2}月?)\s*[-—–至到~～]\s*(?:(公元前\s*\d+\s*年|公元\s*\d+\s*年|前\s*\d+\s*年|\d+\s*年)\s*)?(\d{1,2}月?)$/);
+    // 支持阿拉伯数字与中文月份：公元前177年6月-8月 / 公元前177年六月-八月。
+    // 结束端可以省略年份，默认继承起始年份；显式写出年份时则尊重作者输入。
+    var configuredEraName = ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config && ACTIVE_STORY_CALENDAR.config.eraName ? String(ACTIVE_STORY_CALENDAR.config.eraName).replace(/[.*+?^${}()|[\]\\]/g,'\\$&') : '';
+    var configuredEraYear = configuredEraName ? configuredEraName + '\\s*(?:元|[零〇一二两三四五六七八九十廿卅\\d]+)\\s*年' : '';
+    var year = '(公元前\\s*\\d+\\s*年|公元\\s*\\d+\\s*年|前\\s*\\d+\\s*年|\\d+\\s*年' + (configuredEraYear ? '|' + configuredEraYear : '') + ')';
+    // 支持历法自定义月份名称，不局限于数字月份。
+    var month = '(\\d{1,2}月?|[^\\s\\d\\-—–至到~～]+)';
+    var re = new RegExp('^' + year + '\\s*' + month + '\\s*[-—–至到~～]\\s*(?:' + year + '\\s*)?' + month + '$');
+    var m = value.match(re);
     if (!m) return null;
-    var prefix = (m[3] || m[1]).replace(/\s+/g, '');
-    var start = m[1].replace(/\s+/g, '') + parseInt(m[2], 10) + '月';
-    var end = prefix + parseInt(m[4], 10) + '月';
-    return { start: start, end: end, display: value };
+    function normalizeMonth(token) {
+        token = String(token || '').trim();
+        if (/^\d+$/.test(token)) return parseInt(token, 10) + '月';
+        if (/^[一二两三四五六七八九十廿卅]+$/.test(token)) return token + '月';
+        return token;
+    }
+    var startPrefix = String(m[1]).replace(/\s+/g, '');
+    // RegExp groups: year1, month1, optional year2, month2.
+    var explicitEndYear = m[3] || m[1];
+    var endPrefix = String(explicitEndYear).replace(/\s+/g, '');
+    return { start: startPrefix + normalizeMonth(m[2]), end: endPrefix + normalizeMonth(m[4]), display: value };
 }
 function rwSplitChapterStoryTimes(raw) {
     return String(raw == null ? '' : raw).split(/[；;\n]+/).map(function(x) { return x.trim(); }).filter(Boolean);
 }
-function rwGetChapterDefaultStoryTime(raw) {
+// 跨模块安全调用日历解析器：某些加载路径/旧版运行环境可能尚未暴露日历解析函数，
+// 此时退回历史纪年解析，不允许章节时间读取导致整个插件初始化失败。
+// 跨 MyView 闭包共享故事日历解析器：核心实现保留在日历闭包内，通过此桥接供写作/索引模块调用。
+var RW_SHARED_CALENDAR_PARSE_DATE = null;
+// 跨作用域共享月份元数据查询，供历史时间解析器读取当前世界线的真实月份名称。
+var RW_SHARED_CALENDAR_MONTH_AT = null;
+function rwSafeCalendarParseDate(raw, config) {
+    try {
+        if (typeof RW_SHARED_CALENDAR_PARSE_DATE === 'function' && config) return RW_SHARED_CALENDAR_PARSE_DATE(raw, config);
+    } catch (e) { }
+    return null;
+}
+// 章节故事时间的统一解析入口。所有模块都读取完整区间，不再把跨度时间
+// 静默折算成结束月份的单点；单点时间仍保持原有兼容行为。
+function rwGetChapterStoryTimeInfo(raw, calendarConfig) {
     var segments = rwSplitChapterStoryTimes(raw);
-    // 一个章节可跨多个故事时间段；没有事件级明确时间时，绝不擅自选其中一个作为唯一时间。
-    if (segments.length > 1) return '';
-    var value = segments.length ? segments[0] : '';
-    var range = rwParseChapterTimeRange(value);
-    return range ? range.end : value;
+    var config = calendarConfig || (typeof ACTIVE_STORY_CALENDAR !== 'undefined' && ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config) || null;
+    var parsedSegments = segments.map(function(segment) {
+        var range = rwParseChapterTimeRange(segment);
+        var startText = range ? range.start : segment;
+        var endText = range ? range.end : segment;
+        var startDate = config ? rwSafeCalendarParseDate(startText, config) : null;
+        var endDate = config ? rwSafeCalendarParseDate(endText, config) : null;
+        var startParsed = parseHistoricalDate(startText);
+        var endParsed = parseHistoricalDate(endText);
+        return {
+            raw: segment, isRange: !!range, display: range ? range.display : segment,
+            start: startText, end: endText,
+            startOrdinal: startDate && startDate.start != null ? startDate.start : null,
+            endOrdinal: endDate && endDate.end != null ? endDate.end : null,
+            startPrecision: startDate && startDate.precision || (startParsed ? 'year' : 'unknown'),
+            endPrecision: endDate && endDate.precision || (endParsed ? 'year' : 'unknown'),
+            sortValue: startDate && startDate.start != null ? Number(startDate.start) : (startParsed && startParsed.sortValue != null ? startParsed.sortValue : null),
+            endSortValue: endDate && endDate.end != null ? Number(endDate.end) : (endParsed && endParsed.sortValue != null ? endParsed.sortValue : null),
+            uncertain: !!range && (!startDate || startDate.start == null || !endDate || endDate.end == null)
+        };
+    });
+    var valid = parsedSegments.filter(function(x) { return x.startOrdinal != null && x.endOrdinal != null; });
+    var startOrdinal = valid.length ? Math.min.apply(Math, valid.map(function(x){return x.startOrdinal;})) : null;
+    var endOrdinal = valid.length ? Math.max.apply(Math, valid.map(function(x){return x.endOrdinal;})) : null;
+    var first = parsedSegments.length === 1 ? parsedSegments[0] : null;
+    return {
+        raw: String(raw == null ? '' : raw).trim(), segments: parsedSegments,
+        ambiguous: parsedSegments.length > 1, isRange: !!(first && (first.isRange || first.startPrecision === 'range')),
+        start: first ? first.start : '', end: first ? first.end : '',
+        startOrdinal: first ? first.startOrdinal : startOrdinal,
+        endOrdinal: first ? first.endOrdinal : endOrdinal,
+        sortValue: first ? first.sortValue : (parsedSegments.length ? parsedSegments[0].sortValue : null),
+        startLabel: first ? first.start : (parsedSegments.length ? parsedSegments.map(function(x){return x.start;}).join('；') : ''),
+        endLabel: first ? first.end : (parsedSegments.length ? parsedSegments.map(function(x){return x.end;}).join('；') : ''),
+        display: parsedSegments.map(function(x){return x.display;}).join('；'),
+        durationDays: first && first.startOrdinal != null && first.endOrdinal != null ? Math.max(0, first.endOrdinal - first.startOrdinal) : null,
+        precision: first ? (first.isRange ? 'range' : first.startPrecision) : (parsedSegments.length > 1 ? 'multi-range' : 'unknown')
+    };
+}
+function rwResolveChapterStoryTimeInfo(settings, reference, calendarConfig) {
+    var chapter = rwResolveChapterRecord(settings, reference);
+    return chapter ? rwGetChapterStoryTimeInfo(chapter.storyTime || '', calendarConfig) : null;
+}
+function rwGetChapterDefaultStoryTime(raw) {
+    var info = rwGetChapterStoryTimeInfo(raw);
+    // 多段或连续跨度均不是一个确定的单点，禁止被其他模块误当作某个时间节点。
+    if (info.ambiguous || info.isRange) return '';
+    return info.segments.length ? info.segments[0].start : '';
 }
 function rwResolveChapterStoryTime(settings, reference) {
-    var chapter = rwResolveChapterRecord(settings, reference);
-    return chapter && chapter.storyTime != null ? rwGetChapterDefaultStoryTime(chapter.storyTime) : '';
+    var info = rwResolveChapterStoryTimeInfo(settings, reference);
+    return info && !info.ambiguous && !info.isRange ? info.start : '';
 }
 function rwResolveStoryTimeReference(settings, rawValue, fallbackRefs) {
     var raw = String(rawValue == null ? '' : rawValue).trim();
@@ -955,6 +1175,7 @@ function parseEventMeta(eventText) {
     var sourceWorldlineId = '';
     var sourceEventRef = '';
     var storyYear = '';
+    var people = [];
     var startTime = '';
     var endTime = '';
     var duration = '';
@@ -984,6 +1205,8 @@ function parseEventMeta(eventText) {
     sourceWorldlineId = hiddenSourceWorldlineId || takeMeta('来源世界线');
     sourceEventRef = hiddenSourceEventRef || takeMeta('来源事件');
     storyYear = takeMeta('纪年');
+    var peopleRaw = takeMeta('相关人物') || takeMeta('涉及人物') || takeMeta('人物');
+    people = peopleRaw ? peopleRaw.split(/[、,，;；|]+/).map(function (x) { return x.trim(); }).filter(Boolean) : [];
     startTime = takeMeta('开始时间') || takeMeta('开始');
     endTime = takeMeta('结束时间') || takeMeta('结束');
     duration = takeMeta('持续时间') || takeMeta('持续');
@@ -995,7 +1218,7 @@ function parseEventMeta(eventText) {
     return {
         event: text.trim(), eventId: eventId, secondaryTags: secondaryTags, plotLine: plotLine, plotStatus: plotStatus, chapterNote: chapterNote || (chapterNotes.length ? chapterNotes[0] : ''),
         chapterNotes: chapterNotes.length ? chapterNotes : normalizeChapterNotes(chapterNote),
-        plotBeat: plotBeat, plotAct: plotAct, conflictLevel: conflictLevel, mergeInto: mergeInto, eventSet: eventSet, sourceWorldlineId: sourceWorldlineId, sourceEventRef: sourceEventRef, storyYear: storyYear, startTime: startTime, endTime: endTime, duration: duration, storyDesigns: storyDesigns
+        plotBeat: plotBeat, plotAct: plotAct, conflictLevel: conflictLevel, mergeInto: mergeInto, eventSet: eventSet, sourceWorldlineId: sourceWorldlineId, sourceEventRef: sourceEventRef, storyYear: storyYear, people: people, startTime: startTime, endTime: endTime, duration: duration, storyDesigns: storyDesigns
     };
 }
 
@@ -1011,6 +1234,7 @@ function serializeEventMeta(rec) {
     if (rec.mergeInto) parts.push('并入:' + rec.mergeInto);
     if (rec.eventSet) parts.push('事件集:' + rec.eventSet);
     if (rec.storyYear) parts.push('纪年:' + rec.storyYear);
+    if (Array.isArray(rec.people) && rec.people.length) parts.push('人物:' + Array.from(new Set(rec.people.map(function (x) { return String(x || '').trim(); }).filter(Boolean))).join('、'));
     if (rec.startTime) parts.push('开始时间:' + rec.startTime);
     if (rec.endTime) parts.push('结束时间:' + rec.endTime);
     if (rec.duration) parts.push('持续时间:' + rec.duration);
@@ -1054,12 +1278,17 @@ function parseTimelineExtended(content, settings) {
 
         var monthHeading = trimmed.match(/^###\s*(.+)$/);
         if (monthHeading) {
-            currentMonth = monthHeading[1].trim();
+            // H3 月份标题允许中文冒号/英文冒号；冒号是 Markdown 标点，不属于月份名称。
+            currentMonth = monthHeading[1].trim().replace(/[：:]\s*$/, '').trim();
             continue;
         }
 
-        if (currentYear && (trimmed.startsWith('- ') || trimmed.startsWith('* '))) {
-            var raw = trimmed.substring(2).trim();
+        // 时间线年份/月份标题下，列表项与独立段落都可以是一条事件。
+        // 旧解析器只读取 - / * 列表，导致作者以普通段落记录的事件被整条漏掉。
+        var isTimelineBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+        var isTimelinePlainEvent = currentYear && !isTimelineBullet && !/^(?:>|```|<!--|---|\|)/.test(trimmed);
+        if (currentYear && (isTimelineBullet || isTimelinePlainEvent)) {
+            var raw = (isTimelineBullet ? trimmed.substring(2) : trimmed).trim();
             if (!raw) continue;
             var tag = '';
             var tagMatch = raw.match(/^\[([^\]]+)\]\s*/);
@@ -1095,6 +1324,7 @@ function parseTimelineExtended(content, settings) {
                 sourceWorldlineId: meta.sourceWorldlineId || '',
                 sourceEventRef: meta.sourceEventRef || '',
                 storyYear: meta.storyYear,
+                people: Array.isArray(meta.people) ? meta.people : [],
                 startTime: meta.startTime || '',
                 endTime: meta.endTime || '',
                 duration: meta.duration || '',
@@ -1436,7 +1666,7 @@ function rwGetEffectiveRelationStoreState(plugin, store, worldlineId, currentTim
         var data = store && store.worlds && store.worlds[item.id]; if (!data) return;
         keys.forEach(function(key) {
             var records = (store.changeHistory || []).filter(function(r) { return r && r.worldlineId === item.id && r.entityType === key && rwTimeIsAtOrBefore(r.time, item.maxTime); });
-            records.sort(function(a,b) { return rwCompareStoryTime(a.time,b.time) || Number(a.createdAt||0)-Number(b.createdAt||0); });
+            records.sort(function(a,b) { return rwCompareStoryTimeForState(a.time,b.time) || Number(a.createdAt||0)-Number(b.createdAt||0); });
             if (records.length) {
                 if (!Object.prototype.hasOwnProperty.call(state,key)) {
                     var firstApplicableBaseline = records.find(function(r) { return r.baseline && rwTimeIsAtOrBefore(r.time, currentTime); });
@@ -2114,8 +2344,9 @@ function appendCharRelationSections(outLines, charName, relations, intimacyHisto
         appendMdTable(outLines, ['对方', '旧', '新', '原因', '时间', '日期', '备注', '事件', '事件年', '事件文'], []);
     } else {
         var sorted = hist.slice().sort(function (a, b) {
-            return String(a.recordDate || '').localeCompare(String(b.recordDate || '')) ||
-                String(a.timestamp || '').localeCompare(String(b.timestamp || ''));
+            var timeOrder = rwCompareStoryTimeForSort(a.timestamp || a.eventYear, b.timestamp || b.eventYear);
+            if (timeOrder) return timeOrder;
+            return Number(a.timestamp || 0) - Number(b.timestamp || 0);
         });
         var histLines = serializeCharHistoryTableLines(charName, sorted);
         for (var hli = 0; hli < histLines.length; hli++) outLines.push(histLines[hli]);
@@ -2368,9 +2599,8 @@ function getTimelineStoryTimeLabel(evt) {
     // Legacy records used the H2 heading as a date. Keep those dates usable,
     // but never mistake a chapter heading for story chronology.
     var legacy = evt && String(evt.year || '').trim();
-    // In the timeline MD, every H2 is an authored era/year label. Numeric dates
-    // (e.g. 公元前170年) can be chronologically sorted; custom reign names
-    // (e.g. 景和三年) remain visible and preserve their source-file order.
+    // H2 是作者提供的纪年输入；数字纪年和与当前历法「纪元/年份单位」
+    // 匹配的自定义年号都由全局历法转换为绝对日序，无法识别的标签不伪造先后。
     if (legacy && !parseChapterHeading(legacy) && legacy !== UNLOCATED_CHAPTER_GROUP) {
         var legacyParsed = parseHistoricalDate(legacy);
         return legacyParsed && legacyParsed.sortValue !== null
@@ -2390,17 +2620,332 @@ function getSortedTimelineEvents(timeline) {
         var ai = a && a._lineIndex != null ? Number(a._lineIndex) : null;
         var bi = b && b._lineIndex != null ? Number(b._lineIndex) : null;
         if (ai !== null && bi !== null && ai !== bi) return ai - bi;
-        return String(a && a.eventId || '').localeCompare(String(b && b.eventId || ''));
+        return 0;
     });
+}
+
+function rwGetTimelineEventStoryTime(evt) {
+    if (!evt) return '';
+    var config = ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config;
+    var candidates = [];
+    function add(value, source) {
+        var raw = String(value == null ? '' : value).trim();
+        if (!raw) return;
+        if (source === 'base') {
+            if (evt.month && evt.month !== '未标注' && raw.indexOf(String(evt.month)) < 0) raw += ' ' + String(evt.month);
+            var day = evt.day || evt.dayOfMonth || evt.storyDay;
+            if (day != null && day !== '' && !/(?:初?[一二三四五六七八九十廿卅\d]+日|初[一二三四五六七八九十])/u.test(raw)) raw += ' ' + String(day).replace(/日$/, '') + '日';
+        }
+        var parsed = config && typeof RW_SHARED_CALENDAR_PARSE_DATE === 'function' ? RW_SHARED_CALENDAR_PARSE_DATE(raw, config) : null;
+        if (!parsed || parsed.start == null) return;
+        var precision = parsed.precision;
+        if (precision === 'range') precision = parsed.startPrecision || 'year';
+        var rank = ({day:7, week:6, '旬':5, month:4, season:3, year:2})[precision] || 1;
+        candidates.push({raw:raw, start:Number(parsed.start), rank:rank, source:source, order:candidates.length});
+    }
+    // Explicit start/date fields may carry day precision that the H2 year does not.
+    add(evt.startTime, 'start');
+    add(evt.date, 'date');
+    add(evt.time, 'time');
+    add(evt.storyYear, 'base');
+    add(evt.chapterStoryTime, 'base');
+    add(evt.year, 'base');
+    if (!candidates.length) { var fallback = String(evt.startTime || evt.date || evt.time || evt.storyYear || evt.chapterStoryTime || evt.year || '').trim(); return parseChapterHeading(fallback) ? '' : fallback; }
+    candidates.sort(function(a,b){ return b.rank-a.rank || a.order-b.order; });
+    return candidates[0].raw;
 }
 
 function eventSortValue(evt) {
     if (!evt) return null;
-    var story = String(evt.storyYear || '').trim();
-    if (story) return rwGetCalendarSortValue(story, evt.month, !!evt.calendarYearExplicit);
-    var legacy = String(evt.year || '').trim();
-    if (!legacy || parseChapterHeading(legacy) || legacy === UNLOCATED_CHAPTER_GROUP) return null;
-    return rwGetCalendarSortValue(legacy, evt.month, !!evt.calendarYearExplicit);
+    var raw = rwGetTimelineEventStoryTime(evt);
+    if (!raw || parseChapterHeading(raw) || raw === UNLOCATED_CHAPTER_GROUP) return null;
+    // H2 年份 + H3 月份合成为一个故事时间，再交给当前工作世界线的全局历法。
+    return rwGetCalendarSortValue(raw, evt.month, !!evt.calendarYearExplicit);
+}
+
+// 正在写作前情检索：事件与章节的时间区间必须由当前世界线日历解析。
+// 只有事件区间完整结束于章节时间区间开始之前，才认定为“此前发生”。
+// 写作截止时间解析诊断状态：保留包装层失败的真实原因，避免 catch 后只返回 null。
+var RW_WRITING_CALENDAR_LAST_DIAGNOSTIC = { raw: '', reason: '', parserType: '', result: null };
+function rwGetWritingCalendarInterval(raw, calendarConfig) {
+    // 显式接收当前写作视图绑定的世界线历法配置；不在解析过程中重新读取可变全局状态。
+    var config = calendarConfig || (typeof ACTIVE_STORY_CALENDAR !== 'undefined' && ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config);
+    var value = String(raw == null ? '' : raw).trim();
+    RW_WRITING_CALENDAR_LAST_DIAGNOSTIC = { raw: value, reason: '', parserType: typeof RW_SHARED_CALENDAR_PARSE_DATE, result: null };
+    if (!value) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '输入时间为空'; return null; }
+    if (!config) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '没有取得历法配置'; return null; }
+    if (typeof RW_SHARED_CALENDAR_PARSE_DATE !== 'function') { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '统一日历解析函数不可用'; return null; }
+    try {
+        var parsed = RW_SHARED_CALENDAR_PARSE_DATE(value, config);
+        RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.result = parsed ? {
+            precision: parsed.precision, start: parsed.start, end: parsed.end,
+            startType: typeof parsed.start, endType: typeof parsed.end,
+            configMonthCount: Array.isArray(config.months) ? config.months.length : null
+        } : null;
+        if (!parsed) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '统一日历解析函数返回 null/undefined'; return null; }
+        if (parsed.start == null) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '解析结果 start 为空'; return null; }
+        if (parsed.end == null) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '解析结果 end 为空'; return null; }
+        var start = Number(parsed.start), end = Number(parsed.end);
+        if (!Number.isFinite(start)) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = 'start 不是有限数字：' + String(parsed.start); return null; }
+        if (!Number.isFinite(end)) { RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = 'end 不是有限数字：' + String(parsed.end); return null; }
+        RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '通过';
+        return { start: start, end: end, precision: parsed.precision || 'unknown', raw: value };
+    } catch (e) {
+        RW_WRITING_CALENDAR_LAST_DIAGNOSTIC.reason = '解析时抛出异常：' + String(e && e.stack || e);
+        return null;
+    }
+}
+// 写作现场专用中文数字转换器。独立定义在写作日期解析器之前，
+// 避免日历模块内部同名函数处于局部作用域时出现 ReferenceError。
+function rwWritingChineseNumber(raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    var map = {零:0,〇:0,元:1,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
+    if (s === '十') return 10;
+    if (s.indexOf('十') >= 0) { var parts = s.split('十'); return (parts[0] ? (map[parts[0]] || 0) * 10 : 10) + (parts[1] ? (map[parts[1]] || 0) : 0); }
+    if (s === '廿') return 20;
+    if (s.indexOf('廿') === 0) return 20 + (map[s.slice(1)] || 0);
+    if (s === '卅') return 30;
+    if (s.indexOf('卅') === 0) return 30 + (map[s.slice(1)] || 0);
+    return map[s] == null ? null : map[s];
+}
+
+// 写作检索专用历法换算函数：与通用日历函数隔离，避免不同打包/作用域下出现未定义引用。
+function rwWritingIsLeapYear(year, c) {
+    var every = Number(c.leapEvery) || 0;
+    if (!every) return false;
+    var rem = ((Number(year) - Number(c.epochYear) - Number(c.leapOffset || 0)) % every + every) % every;
+    return rem === 0;
+}
+function rwWritingYearMonths(year, c) {
+    var list = c.months.map(function(m, i) { return { name: m.name, days: Number(m.days || 30), baseIndex: i, isLeapMonth: false }; });
+    if (c.leapMonthEnabled && rwWritingIsLeapYear(year, c)) {
+        list.splice(Math.max(0, Math.min(list.length, Number(c.leapMonthAfter) + 1)), 0,
+            { name: c.leapMonthName || '闰月', days: Number(c.leapMonthDays || 30), baseIndex: -1, isLeapMonth: true });
+    }
+    return list;
+}
+function rwWritingMonthLength(year, monthIndex, c) {
+    var m = rwWritingYearMonths(year, c)[monthIndex];
+    if (!m) return 0;
+    return Number(m.days || 30) + (rwWritingIsLeapYear(year, c) && !m.isLeapMonth && m.baseIndex === Number(c.leapMonth) ? Number(c.leapExtraDays || 0) : 0);
+}
+function rwWritingDaysBeforeYear(year, c) {
+    var baseDays = c.months.reduce(function(n, m) { return n + Number(m.days || 30); }, 0);
+    var every = Number(c.leapEvery) || 0, leapCount = 0;
+    if (every) {
+        var start = Number(c.epochYear) || 1, end = Number(year), offset = Number(c.leapOffset) || 0;
+        function count(a, b) { return Math.floor((b - 1 - start - offset) / every) - Math.floor((a - 1 - start - offset) / every); }
+        leapCount = end >= start ? count(start, end) : -count(end, start);
+    }
+    var leapDays = Number(c.leapExtraDays || 0) + (c.leapMonthEnabled ? Number(c.leapMonthDays || 30) : 0);
+    return (Number(year) - Number(c.epochYear)) * baseDays + leapCount * leapDays;
+}
+function rwWritingToOrdinal(year, monthIndex, day, c) {
+    var n = rwWritingDaysBeforeYear(year, c);
+    for (var i = 0; i < monthIndex; i++) n += rwWritingMonthLength(year, i, c);
+    return n + Math.max(0, Number(day || 1) - 1);
+}
+
+// 写作现场专用时间解析：严格区分“中文月份名称”与“阿拉伯数字月份序号”。
+// 例如当前历法月份顺序为十月、十一月、……、七月时：七月映射到第10个月；7月仍表示第7个月。
+// 这里直接使用当前世界线的规范化月份配置，避免旧版通用解析器/历史月份别名造成事件被整批判为待确认。
+function rwParseWritingTimelineDate(raw, evt, config) {
+    if (!config || !Array.isArray(config.months) || !config.months.length) return null;
+    var text = String(raw || '').trim().replace(/公元\s+前/g, '公元前');
+    if (!text && evt) text = String(evt.year || evt.storyYear || '').trim();
+    if (!text) return null;
+
+    var yearMatch = null, customEraYear = false;
+    if (config.eraName && config.eraName !== '公元') {
+        var eraEsc = String(config.eraName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var eraMatch = text.match(new RegExp(eraEsc + '\\s*(元|[零〇一二两三四五六七八九十廿卅\\d]+)\\s*年'));
+        if (eraMatch) { yearMatch = eraMatch[1] === '元' ? 1 : rwWritingChineseNumber(eraMatch[1]); customEraYear = true; }
+    }
+    if (yearMatch == null) {
+        var ym = text.match(/(?:公元前|公元|前)?\s*(\d+|元|[零〇一二两三四五六七八九十廿卅]+)\s*年/);
+        if (ym) yearMatch = ym[1] === '元' ? 1 : rwWritingChineseNumber(ym[1]);
+    }
+    if (yearMatch == null && evt) {
+        var heading = String(evt.year || evt.storyYear || '').trim();
+        var hm = heading.match(/(?:公元前|公元|前)?\s*(\d+|元|[零〇一二两三四五六七八九十廿卅]+)\s*年/);
+        if (hm) yearMatch = hm[1] === '元' ? 1 : rwWritingChineseNumber(hm[1]);
+        if (yearMatch != null) text = heading + ' ' + text;
+    }
+    if (yearMatch == null || !isFinite(Number(yearMatch))) return null;
+    var yearNum = Number(yearMatch);
+    var isBce = /(?:公元前|^前|\bBCE?\b|B\.C\.E?)/i.test(text);
+    var isExplicitAd = /(?:公元(?!前)|\bAD\b|A\.D\.)/i.test(text);
+    if (isBce) yearNum = 1 - Math.abs(yearNum);
+    else if (!isExplicitAd && !customEraYear && ACTIVE_TIMELINE_ERA === 'bc') yearNum = 1 - Math.abs(yearNum);
+
+    var yearMonths = rwWritingYearMonths(yearNum, config);
+    var monthIndex = -1, monthPrecision = false;
+    // 阿拉伯数字只表示月份序号，不按月份名称查找。
+    var numericMonth = text.match(/(?:第\s*)?(\d{1,2})月/);
+    if (numericMonth) {
+        var numericIndex = Number(numericMonth[1]) - 1;
+        if (numericIndex < 0 || numericIndex >= yearMonths.length) return null;
+        monthIndex = numericIndex; monthPrecision = true;
+    } else {
+        // 中文月份按配置中的字面名称精确匹配（配置名可带“月”，也兼容不带“月”的名称）。
+        var namedMonths = yearMonths.map(function(m, i) { return { name: String(m.name || '').trim(), index: i }; })
+            .filter(function(x) { return !!x.name; }).sort(function(a, b) { return b.name.length - a.name.length; });
+        for (var ni = 0; ni < namedMonths.length; ni++) {
+            var n = namedMonths[ni].name;
+            if (text.indexOf(n) >= 0 || (n.slice(-1) !== '月' && text.indexOf(n + '月') >= 0)) {
+                monthIndex = namedMonths[ni].index; monthPrecision = true; break;
+            }
+        }
+        // 如果事件自身没有月份，再使用 H3 月份标题；同样只按配置名称精确匹配。
+        if (monthIndex < 0 && evt && evt.month && evt.month !== '未标注') {
+            var headingMonth = String(evt.month).trim().replace(/[：:]$/, '');
+            for (var hi = 0; hi < namedMonths.length; hi++) {
+                var configuredName = namedMonths[hi].name;
+                if (headingMonth === configuredName || headingMonth === configuredName.replace(/月$/, '') ||
+                    (configuredName.slice(-1) !== '月' && headingMonth === configuredName + '月')) {
+                    monthIndex = namedMonths[hi].index; monthPrecision = true; break;
+                }
+            }
+        }
+    }
+
+    if (monthIndex < 0) {
+        var yearStart = rwWritingToOrdinal(yearNum, 0, 1, config);
+        return { start: yearStart, end: rwWritingToOrdinal(yearNum + 1, 0, 1, config), precision: 'year', year: yearNum, raw: raw || text };
+    }
+    var monthStart = rwWritingToOrdinal(yearNum, monthIndex, 1, config);
+    var monthDays = rwWritingMonthLength(yearNum, monthIndex, config);
+    var dayMatch = text.match(/(?:初)?(\d{1,2}|廿[一二三四五六七八九]?|卅[一二三四五六七八九]?|十[一二三四五六七八九]?|[一二三四五六七八九十])\s*(?:日|号|號)(?=$|\s)/);
+    if (dayMatch) {
+        var day = rwWritingChineseNumber(dayMatch[1]);
+        if (!day || day > monthDays) return null;
+        return { start: monthStart + day - 1, end: monthStart + day, precision: 'day', year: yearNum, month: monthIndex, day: day, raw: raw || text };
+    }
+    return { start: monthStart, end: monthStart + monthDays, precision: 'month', year: yearNum, month: monthIndex, raw: raw || text };
+}
+function rwGetWritingEventCalendarInterval(evt, calendarConfig) {
+    if (!evt) return null;
+    var config = calendarConfig || (ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config);
+    if (!config || typeof RW_SHARED_CALENDAR_PARSE_DATE !== 'function') return null;
+    function parse(raw) {
+        if (!raw) return null;
+        var result = RW_SHARED_CALENDAR_PARSE_DATE(String(raw).trim(), config);
+        return result && result.start != null && result.end != null &&
+            isFinite(Number(result.start)) && isFinite(Number(result.end))
+            ? { start:Number(result.start), end:Number(result.end), precision:result.precision || 'unknown', raw:String(raw).trim() }
+            : null;
+    }
+    var explicitStart = String(evt.startTime || evt.date || evt.time || evt.chapterStoryTime || '').trim();
+    var yearRaw = String(evt.year || evt.storyYear || '').trim();
+    var monthRaw = String(evt.month || '').trim().replace(/[：:]$/, '');
+    var startInfo = null;
+
+    // 事件明确写了年月/日时，以事件字段为准；若只写到年份，则优先补入 Markdown 的 H3 月份标题。
+    if (explicitStart) {
+        startInfo = parse(explicitStart);
+        if (startInfo && startInfo.precision === 'year' && monthRaw && monthRaw !== '未标注') {
+            var explicitYearMonth = parse(explicitStart + ' ' + monthRaw);
+            if (explicitYearMonth) startInfo = explicitYearMonth;
+        }
+    }
+    // 没有完整事件时间时，使用时间线 Markdown 的 H2 年份 + H3 月份。
+    if (!startInfo && yearRaw && monthRaw && monthRaw !== '未标注') {
+        startInfo = parse(yearRaw + ' ' + monthRaw);
+    }
+    if (!startInfo && explicitStart) startInfo = parse(explicitStart);
+    if (!startInfo && yearRaw) startInfo = parse(yearRaw);
+    if (!startInfo) return null;
+
+    var explicitEnd = String(evt.endTime || evt.endDate || evt.finishTime || evt.endStoryTime || '').trim();
+    if (explicitEnd) {
+        var endInfo = parse(explicitEnd);
+        if (!endInfo) return null;
+        if (Number(endInfo.end) < Number(startInfo.start)) return null;
+        return { start:Number(startInfo.start), end:Number(endInfo.end), precision:startInfo.precision, raw:startInfo.raw, endRaw:explicitEnd };
+    }
+    return { start:Number(startInfo.start), end:Number(startInfo.end), precision:startInfo.precision, raw:startInfo.raw };
+}
+function rwGetWritingChapterCalendarInterval(raw, calendarConfig) {
+    // 与调用方共享同一份当前世界线历法配置，避免包装器与诊断器读取不同上下文。
+    var config = calendarConfig || (ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config);
+    var value = String(raw == null ? '' : raw).trim();
+    if (!config || !value) return null;
+
+    // 单一故事时间必须优先走日历核心解析器。诊断中已确认：
+    // RW_SHARED_CALENDAR_PARSE_DATE('公元前172年', config) 能返回有效区间，
+    // 但章节时间包装器 rwGetChapterStoryTimeInfo 对同一输入返回 null。
+    // 因此不能让包装器的空 segments 覆盖核心解析器的有效结果。
+    var isMulti = /[；;\n]/.test(value);
+    if (!isMulti) {
+        var direct = rwGetWritingCalendarInterval(value, config);
+        if (direct) return { start: direct.start, end: direct.end, raw: value, precision: direct.precision };
+    }
+
+    // 多段章节时间仍由共享章节时间解析器处理，保留多段区间语义。
+    var info = typeof rwGetChapterStoryTimeInfo === 'function' ? rwGetChapterStoryTimeInfo(value, config) : null;
+    if (info && info.segments && info.segments.length && !info.segments.some(function (segment) { return segment.startOrdinal == null || segment.endOrdinal == null; })) {
+        var start = Math.min.apply(Math, info.segments.map(function (segment) { return Number(segment.startOrdinal); }));
+        var end = Math.max.apply(Math, info.segments.map(function (segment) { return Number(segment.endOrdinal); }));
+        if (isFinite(start) && isFinite(end)) return { start: start, end: end, raw: value, precision: info.segments.length > 1 ? 'range' : (info.segments[0].precision || 'unknown') };
+    }
+
+    // 最后兜底：即使多段包装器未能完整解析，单个原文仍可由统一日历核心解析。
+    var fallback = rwGetWritingCalendarInterval(value, config);
+    return fallback ? { start: fallback.start, end: fallback.end, raw: value, precision: fallback.precision } : null;
+}
+function rwGetWritingEventPersonMatch(evt, names, characters) {
+    if (!evt) return null;
+    var targets = Object.create(null);
+    function addAlias(list, value) {
+        if (value == null) return;
+        if (Array.isArray(value)) { value.forEach(function (v) { addAlias(list, v); }); return; }
+        if (typeof value === 'object') {
+            addAlias(list, value.name || value.character || value.person || value.value || value.label);
+            return;
+        }
+        String(value).split(/[,，、;；|\n]+/).forEach(function (part) {
+            var alias = part.trim();
+            if (alias.length >= 2 && list.indexOf(alias) < 0) list.push(alias);
+        });
+    }
+    (characters || []).forEach(function (character) {
+        var canonical = String(character && character.name || '').trim();
+        if (!canonical || (names || []).indexOf(canonical) < 0) return;
+        var aliases = [canonical], fields = character.fields || {};
+        addAlias(aliases, character.aliases);
+        ALIAS_FIELD_NAMES.forEach(function (fieldName) { addAlias(aliases, fields[fieldName]); });
+        targets[canonical] = aliases;
+    });
+    (names || []).forEach(function (name) { if (!targets[name]) targets[name] = [String(name)]; });
+    var structuredFields = ['people','characters','characterNames','relatedPeople','relatedCharacters','involvedPeople','participants','persons','person','character','人物','涉及人物','相关人物','关联人物','人物关联','出场人物'];
+    var structured = [];
+    structuredFields.forEach(function (field) {
+        var value = evt[field];
+        if (value == null) return;
+        var tokens = [];
+        addAlias(tokens, value);
+        tokens.forEach(function (token) {
+            Object.keys(targets).forEach(function (canonical) {
+                if (targets[canonical].indexOf(token) >= 0 && structured.indexOf(canonical) < 0) structured.push(canonical);
+            });
+        });
+    });
+    if (structured.length) return { names: structured, source: 'structured' };
+    // Older timeline records may not have a people field. Search all author-facing
+    // event text fields as a compatibility fallback, without requiring re-entry.
+    var textFields = ['event','title','name','content','description','summary','detail','notes','note','chapterNote','plotLine','storyDesign','人物','相关人物'];
+    var text = textFields.map(function (field) {
+        var value = evt[field];
+        if (value == null) return '';
+        if (typeof value === 'object') { try { return JSON.stringify(value); } catch (e) { return ''; } }
+        return String(value);
+    }).join(' ');
+    var textMatches = [];
+    Object.keys(targets).forEach(function (canonical) {
+        if (targets[canonical].some(function (alias) { return alias.length >= 2 && text.indexOf(alias) >= 0; })) textMatches.push(canonical);
+    });
+    return textMatches.length ? { names: textMatches, source: 'text' } : null;
 }
 
 function getNextTimePoint(timeline, currentTimeStr) {
@@ -2841,8 +3386,8 @@ async function updateEventInMd(app, plugin, originalEvt, newEvt) {
     if (!newEvt.eventId && originalEvt.eventId) newEvt.eventId=originalEvt.eventId;
     var replacement = buildEventMdLine(newEvt);
     if (!replacement || replacement === '- ') return false;
-    var samePlacement = String(originalEvt.year || '') === String(newEvt.year || '') &&
-        String(originalEvt.month || '') === String(newEvt.month || '') &&
+    var samePlacement = rwTimelineYearHeadingsEquivalent(originalEvt.year || '', newEvt.year || '', plugin.settings) &&
+        String(originalEvt.month || '').replace(/[：:]$/, '').trim() === String(newEvt.month || '').replace(/[：:]$/, '').trim() &&
         String(originalEvt.volume || '') === String(newEvt.volume || '') &&
         String(originalEvt.storyYear || '') === String(newEvt.storyYear || '');
     var nextContent;
@@ -2851,7 +3396,7 @@ async function updateEventInMd(app, plugin, originalEvt, newEvt) {
         nextContent = lines.join('\n');
     } else {
         lines.splice(lineIndex, 1);
-        nextContent = rwInsertTimelineEventByCalendarOrder(lines.join('\n'), newEvt);
+        nextContent = rwInsertTimelineEventByCalendarOrder(lines.join('\n'), newEvt, plugin.settings);
     }
     if (nextContent !== content) { rwMarkInternalVaultWrite(plugin, file.path); await app.vault.modify(file, nextContent); }
     var activeView = plugin._rwActiveView;
@@ -3060,12 +3605,60 @@ async function rwMigrateCharacterHistoryFromMarkdown(plugin, file, content) {
     return cleaned;
 }
 
+// 全插件唯一的故事时间比较器。有效时间一律使用当前世界线故事日历
+// 转换出的绝对日序；无法解析的文字不允许通过名称/字符串比较伪造先后。
+function rwGetGlobalStoryTimeValue(value) {
+    if (!ACTIVE_STORY_CALENDAR || !ACTIVE_STORY_CALENDAR.config) return null;
+    if (value == null || String(value).trim() === '') return null;
+    var raw = typeof value === 'object' && value ? String(value.display || value.raw || '') : String(value);
+    if (!raw || /^(?:时间未标注|时间待补|未标注时间|时间待确认)$/i.test(raw.trim())) return null;
+    // 排序坐标必须优先由当前世界线的故事历法直接计算；不能复用旧解析对象
+    // 中可能残留的 sortValue / 年份数值 / 旧历法 ordinal。
+    if (typeof RW_SHARED_CALENDAR_PARSE_DATE === 'function') {
+        try {
+            var exact = RW_SHARED_CALENDAR_PARSE_DATE(raw, ACTIVE_STORY_CALENDAR.config);
+            if (exact && exact.start != null && isFinite(Number(exact.start))) return Number(exact.start);
+        } catch (e) { console.warn('[Relation Weaver] 历法时间排序解析失败：' + raw, e); }
+    }
+    var parsed = typeof value === 'object' && value ? value : parseHistoricalDate(raw);
+    if (parsed && parsed.era === 'chapter') return null;
+    return null;
+}
+// 将一个时间映射到当前故事历法的“故事年”分组。分组标签和排序坐标
+// 都从同一个绝对日序反算，避免公元前年份文本、章节标签或事件类型影响分组。
+function rwGetLifecycleCalendarYearLabel(value) {
+    var ordinal = rwGetGlobalStoryTimeValue(value);
+    if (ordinal == null || !ACTIVE_STORY_CALENDAR || !ACTIVE_STORY_CALENDAR.config) return '时间未标注';
+    var date = rwCalendarFromOrdinal(Math.floor(ordinal), ACTIVE_STORY_CALENDAR.config);
+    if (!date) return '时间未标注';
+    var y = Number(date.year);
+    if (y <= 0) return '公元前' + String(1 - y) + '年';
+    return '公元' + String(y) + '年';
+}
 function rwCompareStoryTime(a, b) {
-    a = String(a || '').trim(); b = String(b || '').trim();
-    if (!a || !b) return a === b ? 0 : (!a ? -1 : 1);
-    var pa = parseHistoricalDate(a), pb = parseHistoricalDate(b);
-    if (pa && pb && pa.sortValue !== null && pb.sortValue !== null) return pa.sortValue - pb.sortValue;
-    return a.localeCompare(b, 'zh-Hant');
+    var av = rwGetGlobalStoryTimeValue(a), bv = rwGetGlobalStoryTimeValue(b);
+    // 未知时间与已知时间不可比较：不推断其早晚，也不影响分支继承时保留旧资料。
+    if (av == null || bv == null) return 0;
+    return av - bv;
+}
+// 用于纯展示排序：已知时间按绝对日序排列，未知时间统一置后；
+// 与 rwCompareStoryTime 的“不可比较”语义分开，避免把未知时间误当成晚于某个分支点。
+function rwCompareStoryTimeForSort(a, b) {
+    var av = rwGetGlobalStoryTimeValue(a), bv = rwGetGlobalStoryTimeValue(b);
+    if (av == null || bv == null) {
+        if (av == null && bv == null) return 0;
+        return av == null ? 1 : -1;
+    }
+    return av - bv;
+}
+// 动态历史重建时，未标注时间的旧记录作为基线先处理，再应用可定位的故事时间变更。
+function rwCompareStoryTimeForState(a, b) {
+    var av = rwGetGlobalStoryTimeValue(a), bv = rwGetGlobalStoryTimeValue(b);
+    if (av == null || bv == null) {
+        if (av == null && bv == null) return 0;
+        return av == null ? -1 : 1;
+    }
+    return av - bv;
 }
 function rwTimeIsAtOrBefore(value, ceiling) {
     if (!ceiling) return true;
@@ -3123,7 +3716,7 @@ function rwGetEffectiveCharacterHistory(plugin, content, worldlineId, currentTim
     lineage.forEach(function(item, i) { rank[item.id] = i; limits[item.id] = item.maxTime; });
     var records = store.records.filter(function(r) { return r && Object.prototype.hasOwnProperty.call(rank, r.worldlineId) && rwTimeIsAtOrBefore(r.time, limits[r.worldlineId]); });
     records.sort(function(a, b) {
-        var timeOrder = rwCompareStoryTime(a.time, b.time);
+        var timeOrder = rwCompareStoryTimeForState(a.time, b.time);
         return timeOrder || (Number(a.createdAt || 0) - Number(b.createdAt || 0));
     });
     var result = Object.create(null), initialized = Object.create(null);
@@ -3349,35 +3942,16 @@ function rwGetWorldlines(plugin) {
     if (!plugin.settings.timelineWorldlines || !Array.isArray(plugin.settings.timelineWorldlines)) plugin.settings.timelineWorldlines = [];
     return plugin.settings.timelineWorldlines;
 }
-// 3.85.0 启动期历法同步入口。必须位于项目设置初始化之前的模块顶层，
-// 避免日历 UI 扩展区的块级作用域导致项目加载时找不到该函数。
-var rwSyncActiveStoryCalendar = function(plugin) {
-    if (!plugin || !plugin.settings) return;
-    var settings = plugin.settings;
-    var worlds = Array.isArray(settings.timelineWorldlines) ? settings.timelineWorldlines : [];
-    var activeId = settings.activeTimelineWorldlineId;
-    var world = worlds.find(function(item) { return item && item.id === activeId; }) || worlds[0] || null;
-    var raw = world && world.calendarConfig && typeof world.calendarConfig === 'object'
-        ? world.calendarConfig
-        : (settings.calendarDefaultConfig && typeof settings.calendarDefaultConfig === 'object' ? settings.calendarDefaultConfig : null);
-    var legacyNames = Array.isArray(settings.calendarMonthNames) && settings.calendarMonthNames.length
-        ? settings.calendarMonthNames : ['正月','二月','三月','四月','五月','六月','七月','八月','九月','十月','冬月','腊月'];
-    var months = raw && Array.isArray(raw.months) && raw.months.length
-        ? raw.months.map(function(month, index) { return { name: String(typeof month === 'string' ? month : (month && month.name) || ('月份' + (index + 1))), days: Math.max(1, Number(month && month.days) || 30) }; })
-        : legacyNames.map(function(name) { return { name: String(name), days: 30 }; });
-    var seasons = raw && Array.isArray(raw.seasons) ? raw.seasons : [];
-    var seasonMonths = {};
-    seasons.forEach(function(season) {
-        if (!season || !season.name || !Array.isArray(season.months)) return;
-        seasonMonths[String(season.name)] = season.months.map(function(month) { return Number(month) + 1; });
-    });
-    ACTIVE_TIMELINE_ERA = settings.timelineEra || 'auto';
-    ACTIVE_STORY_CALENDAR = {
-        startMonth: 1, assistMode: settings.calendarAssistMode || 'auto', rolloverBeforeStart: settings.calendarRolloverBeforeStart === true,
-        monthNames: months.map(function(month) { return month.name; }),
-        seasonMonths: seasonMonths, config: Object.assign({}, raw || {}, { months: months }), _calendarParsing: false
-    };
-};
+// 全局历法同步统一使用下方基于当前世界线的 rwGetWorldlineCalendarConfig 实现。
+// 不再保留早期旁路赋值，避免未规范化的旧配置覆盖正式历法引擎。
+
+// 日历同步函数定义在 MyView 构造闭包内；全局项目切换逻辑只能通过视图注册的入口调用。
+function rwRequestActiveStoryCalendarSync(plugin) {
+    if (plugin && typeof plugin._rwSyncActiveStoryCalendar === 'function') {
+        try { plugin._rwSyncActiveStoryCalendar(); }
+        catch (e) { console.error('[Relation Weaver] 同步当前世界线故事历法失败：', e); throw e; }
+    }
+}
 
 function rwGetActiveWorldline(plugin) {
     var list = rwGetWorldlines(plugin);
@@ -3578,7 +4152,7 @@ async function rwSwitchWorldlineUnlocked(view, id) {
         if (plugin.saveIntimacyHistory) await plugin.saveIntimacyHistory();
     }
     plugin.settings.activeTimelineWorldlineId = next.id;
-    rwSyncActiveStoryCalendar(plugin);
+    rwRequestActiveStoryCalendarSync(plugin);
     rwApplyWorldlineChapterTimes(plugin,next.id);
     var nextSetOrder = plugin.settings.worldlineEventSetOrders && plugin.settings.worldlineEventSetOrders[next.id];
     plugin.settings.timelineEventSetOrder = nextSetOrder && Array.isArray(nextSetOrder.order) ? nextSetOrder.order.slice() : [];
@@ -4132,14 +4706,38 @@ function getTimelineFullPathForExt(plugin) {
     return normalizeVaultPath(folder ? folder + '/' + fname : fname);
 }
 
-function rwInsertTimelineEventByCalendarOrder(content, evt) {
+function rwTimelineYearHeadingKey(value, settings) {
+    var raw = String(value || '').trim().replace(/^##\s*/, '').replace(/公元\s+前/g, '公元前');
+    if (!raw) return null;
+    var config = ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config;
+    if (config && typeof RW_SHARED_CALENDAR_PARSE_DATE === 'function') {
+        var parsed = RW_SHARED_CALENDAR_PARSE_DATE(raw, config);
+        if (parsed && parsed.start != null) {
+            var date = rwCalendarFromOrdinal(parsed.start, config);
+            if (date && date.year != null) return 'year:' + String(date.year);
+        }
+    }
+    var historical = parseHistoricalDate(raw);
+    if (historical && historical.year != null && historical.era !== 'chapter' && historical.era !== 'unknown') {
+        var n = historical.era === 'bc' ? 1 - Math.abs(Number(historical.year)) : Math.abs(Number(historical.year));
+        return 'year:' + String(n);
+    }
+    return 'text:' + raw.replace(/[\s\u3000]+/g, '').toLowerCase();
+}
+function rwTimelineYearHeadingsEquivalent(a, b, settings) {
+    var ka = rwTimelineYearHeadingKey(a, settings), kb = rwTimelineYearHeadingKey(b, settings);
+    return ka != null && kb != null && ka === kb;
+}
+
+function rwInsertTimelineEventByCalendarOrder(content, evt, settings) {
     var lines = String(content || '').split('\n');
     var year = String(evt.year || '').trim() || UNLOCATED_CHAPTER_GROUP;
     var yearHeading = '## ' + year;
     var line = buildEventMdLine(evt);
     var yearIndex = -1;
     for (var i = 0; i < lines.length; i++) {
-        if (String(lines[i] || '').trim() === yearHeading) { yearIndex = i; break; }
+        var existingHeading = String(lines[i] || '').trim();
+        if (/^##\s+/.test(existingHeading) && rwTimelineYearHeadingsEquivalent(existingHeading, year, settings)) { yearIndex = i; break; }
     }
     if (yearIndex < 0) {
         while (lines.length && !String(lines[lines.length - 1]).trim()) lines.pop();
@@ -4152,6 +4750,10 @@ function rwInsertTimelineEventByCalendarOrder(content, evt) {
         if (/^##\s+/.test(String(lines[e] || '').trim())) { sectionEnd = e; break; }
     }
     var month = String(evt.month || '').trim();
+    if (!month || month === '未标注') {
+        var preciseEventTime = parseHistoricalDate(evt.storyYear || evt.chapterStoryTime || evt.year || evt.date || evt.time || '');
+        if (preciseEventTime && preciseEventTime.calendarMonth) month = preciseEventTime.calendarMonth;
+    }
     if (!month || month === '未标注') {
         lines.splice(sectionEnd, 0, line);
         return lines.join('\n');
@@ -4172,8 +4774,17 @@ function rwInsertTimelineEventByCalendarOrder(content, evt) {
     if (target) {
         var targetEnd = sectionEnd;
         for (var n = 0; n < monthBlocks.length; n++) if (monthBlocks[n].index > target.index) { targetEnd = monthBlocks[n].index; break; }
-        // Append within the matching month block; same-month author order is preserved.
+        var newSortValue = eventSortValue(evt);
+        var existingEvents = parseTimelineExtended(lines.join('\n'), settings || {}).filter(function(record) {
+            return String(record.year || '').trim() === year && String(record.month || '').replace(/[：:]$/, '').trim() === month.replace(/[：:]$/, '');
+        }).sort(function(a,b){return Number(a._lineIndex||0)-Number(b._lineIndex||0);});
         var at = targetEnd;
+        if (newSortValue != null) {
+            for (var oi = 0; oi < existingEvents.length; oi++) {
+                var oldSortValue = eventSortValue(existingEvents[oi]);
+                if (oldSortValue == null || oldSortValue > newSortValue) { at = Number(existingEvents[oi]._lineIndex); break; }
+            }
+        }
         while (at > target.index + 1 && !String(lines[at - 1] || '').trim()) at--;
         lines.splice(at, 0, line);
         return lines.join('\n');
@@ -4193,7 +4804,7 @@ async function appendEventToMd(app, plugin, evt) {
     var fullPath = getTimelineFullPathForExt(plugin);
     var existing = app.vault.getAbstractFileByPath(fullPath);
     var content = existing ? await app.vault.read(existing) : '# 时间线\n';
-    var nextContent = rwInsertTimelineEventByCalendarOrder(content, evt);
+    var nextContent = rwInsertTimelineEventByCalendarOrder(content, evt, plugin.settings);
     if (existing) await app.vault.modify(existing, nextContent);
     else {
         var folder = fullPath.substring(0, fullPath.lastIndexOf('/'));
@@ -4353,11 +4964,11 @@ function formatFirstAppearFromEvent(evt, settings) {
     settings = settings || {};
     var mode = settings.timelineMode || 'auto';
     if (mode === 'chapter' || (mode === 'auto' && evt.volume)) {
-        var chapterTime = evt.storyYear || evt.chapterStoryTime || evt.year || '';
+        var chapterTime = evt.storyYear || evt.chapterStoryTime || evt.year || evt.chapterStoryTimeRange || '';
         if (evt.volume && evt.month && evt.month !== '未标注') return evt.volume + ' · ' + chapterTime + ' · ' + evt.month;
         if (evt.volume) return evt.volume + ' · ' + chapterTime;
     }
-    var storyTime = evt.storyYear || evt.chapterStoryTime || evt.year || '';
+    var storyTime = evt.storyYear || evt.chapterStoryTime || evt.year || evt.chapterStoryTimeRange || '';
     // In timeline Markdown, the H2 heading is the authoritative story-year label.
     // Do not shift it to the previous year based on the configured calendar new-year
     // month: that setting controls month ordering, not the year explicitly authored
@@ -4392,7 +5003,7 @@ function getTimelineFirstAppearMap(timeline, charNames, plugin) {
             var name = appeared[j];
             var location = formatFirstAppearFromEvent(evt, plugin && plugin.settings);
             var timeRaw = evt.storyYear || evt.chapterStoryTime || evt.year || '';
-            var sortValue = getTimeSortValue(timeRaw);
+            var sortValue = eventSortValue(evt);
             if (!map[name] || (sortValue !== null && (map[name].sortValue === null || sortValue < map[name].sortValue))) {
                 map[name] = { event: evt, location: location, timelineIndex: i, sortValue: sortValue };
             }
@@ -4458,29 +5069,37 @@ function rwScanChapterCharacterMentions(body, chars) {
 
 function rwChapterMentionTimeInfo(chapter) {
     var raw = String(chapter && chapter.storyTime || '').trim();
-    var segments = rwSplitChapterStoryTimes(raw);
-    if (!segments.length) return { time: '', timeLabel: '时间未标注', segments: [], ambiguous: false, sortValue: null };
-    if (segments.length > 1) return { time: '', timeLabel: segments.join('；') + '（具体出场时间待确认）', segments: segments, ambiguous: true, sortValue: null };
-    var time = rwGetChapterDefaultStoryTime(raw);
-    var parsed = parseHistoricalDate(time);
-    return { time: time, timeLabel: time || segments[0], segments: segments, ambiguous: false, sortValue: parsed && parsed.sortValue != null ? parsed.sortValue : null };
+    var info = rwGetChapterStoryTimeInfo(raw);
+    if (!info.segments.length) return { time: '', timeLabel: '时间未标注', segments: [], ambiguous: false, sortValue: null, sortTime: '', rangeInfo: info };
+    var timeLabel = info.display + (info.ambiguous ? '（多段时间）' : '');
+    return {
+        time: info.display, timeLabel: timeLabel, segments: info.segments,
+        ambiguous: info.ambiguous, isRange: info.isRange,
+        sortValue: info.sortValue, sortTime: info.startLabel,
+        startOrdinal: info.startOrdinal, endOrdinal: info.endOrdinal,
+        durationDays: info.durationDays, rangeInfo: info
+    };
 }
 
 function rwChapterMentionVisibleAtTime(chapter, currentTimePoint) {
     var current = String(currentTimePoint || '').trim();
     if (!current) return true;
-    var cutoff = parseHistoricalDate(current);
-    if (!cutoff || cutoff.sortValue == null) return true;
     var info = rwChapterMentionTimeInfo(chapter);
-    if (!info.segments.length) return true; // 未标注故事时间的章节保留为「时间未标注」，不静默丢失。
-    var values = info.segments.map(function (segment) {
-        var value = rwGetChapterDefaultStoryTime(segment);
-        var parsed = parseHistoricalDate(value);
-        return parsed && parsed.sortValue != null ? parsed.sortValue : null;
-    });
-    // 多时间段章节无法推断人物究竟出现在哪一段；只有所有段都已到达当前时间点时才显示，避免提前剧透。
-    if (info.ambiguous) return values.every(function (v) { return v !== null && v <= cutoff.sortValue; });
-    return values[0] === null || values[0] <= cutoff.sortValue;
+    if (!info.segments.length) return true;
+    var config = typeof ACTIVE_STORY_CALENDAR !== 'undefined' && ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config;
+    var cutoff = config ? rwSafeCalendarParseDate(current, config) : null;
+    if (cutoff && cutoff.start != null && cutoff.end != null) {
+        // 章节出场按正文所在章节的最早可能时间判断；跨段章节仍采用保守策略。
+        return info.segments.every(function(segment) {
+            if (segment.startOrdinal == null) return true;
+            return segment.startOrdinal < cutoff.end;
+        });
+    }
+    var parsedCutoff = parseHistoricalDate(current);
+    if (!parsedCutoff || parsedCutoff.sortValue == null) return true;
+    var values = info.segments.map(function(segment) { return segment.sortValue; });
+    if (info.ambiguous) return values.every(function(v) { return v !== null && v <= parsedCutoff.sortValue; });
+    return values[0] === null || values[0] <= parsedCutoff.sortValue;
 }
 
 function rwGetChapterAppearanceEntries(settings, characterName, currentTimePoint, applyCurrentTimeFilter) {
@@ -4494,7 +5113,8 @@ function rwGetChapterAppearanceEntries(settings, characterName, currentTimePoint
         var detail = sentence ? '正文首次出现：「' + sentence + '」' : '正文首次出现句尚未建立，请重新扫描章节库。';
         if (timeInfo.ambiguous) detail += ' · 本章包含多个故事时间段，尚不能确定人物出现于哪一段。';
         else if (!timeInfo.time) detail += ' · 本章尚未设置故事时间。';
-        result.push({ time: timeInfo.time, timeLabel: timeInfo.timeLabel, timeInfo: timeInfo, type: '章节出场', title: '正文出场 · ' + (chapter.name || '未命名章节'), detail: detail, chapter: chapter, sortValue: timeInfo.sortValue });
+        if (timeInfo.isRange) detail += ' · 本章时间跨度 ' + (timeInfo.durationDays == null ? '（按当前历法待计算）' : timeInfo.durationDays + ' 天');
+        result.push({ time: timeInfo.time, timeLabel: timeInfo.timeLabel, sortTime: timeInfo.sortTime, timeInfo: timeInfo, type: '章节出场', title: '正文出场 · ' + (chapter.name || '未命名章节'), detail: detail, chapter: chapter, sortValue: timeInfo.sortValue, startOrdinal: timeInfo.startOrdinal, endOrdinal: timeInfo.endOrdinal });
     });
     return result;
 }
@@ -4585,8 +5205,10 @@ function getChapterFirstAppearMap(view) {
                 chapter: ch, chapterIndex: index,
                 location: (info.time ? info.time + ' · ' : '') + chapterName,
                 storyTime: info.time, chapterTimeRange: String(ch.storyTime || ''),
+                storyTimeStart: info.sortTime || '', storyTimeEnd: info.rangeInfo && info.rangeInfo.endLabel || '',
+                storyTimeStartOrdinal: info.startOrdinal, storyTimeEndOrdinal: info.endOrdinal,
                 firstSentence: ch.firstMentionSentences && ch.firstMentionSentences[name] || '',
-                sortValue: info.sortValue, timeAmbiguous: info.ambiguous
+                sortValue: info.sortValue, timeAmbiguous: info.ambiguous, timeIsRange: !!info.isRange
             };
         });
     });
@@ -4844,7 +5466,7 @@ var ALL_VIEW_TABS = [
     { id: 'relations', desc: '人物之间的关系' },
     { id: 'intimacy', desc: '亲密度变化历史' },
     { id: 'plots', desc: '未回收伏笔清单' },
-    { id: 'outline', desc: '节拍、三幕与章节目录' },
+    { id: 'outline', desc: '全书、卷、篇、章节层级规划' },
     { id: 'structureMap', desc: '按章节、情节线与故事时间浏览全书结构' },
     { id: 'chapterStatus', desc: '当前正文的事件、人物、阵营与伏笔总览' },
     { id: 'world', desc: '地点、道具、功法、组织、地图' },
@@ -4990,7 +5612,7 @@ var RW_FEATURE_GUIDES = {
   heatmap: {title:'人物出场热力图',intro:'汇总人物在时间线事件中的出现频率，帮助发现人物出场过少或过于集中的情况。',steps:['先在时间线事件正文中写入人物姓名，或使用出场相关标签。','确认事件已保存并能被时间线读取。','打开出场热力图，按人物或时间范围观察分布。'],tips:'热力图依据可识别的事件文本统计；仅建立人物档案但未在事件中出现，不会自动产生出场记录。'},
   factions: {title:'阵营与组织管理',intro:'管理阵营、派系、组织，以及人物归属和组织层级。',steps:['进入阵营管理，新增或编辑阵营/组织资料。','为组织设置上级组织、下级组织或相关分类。','在人物档案或组织成员管理中维护人物归属。','需要查看结构时，打开关系图谱中的组织关系视图。'],tips:'职位定义与组织层级是不同概念；职位体系可复用，组织层级按实际设定灵活配置。'},
   world: {title:'世界观资料库',intro:'管理地点、道具、规则等非人物类世界观资料。',steps:['进入世界观资料库，选择资料类别。','新增资料卡并填写名称、描述及关联信息。','保存后可在章节、事件等相关模块中引用。','如需调整资料 Markdown 的存放位置，前往插件设置的“资料文件位置”区域。'],tips:'人物档案、关系阵营和世界观资料属于不同数据类型，不要把人物档案 MD 放进世界观资料文件路径。'},
-  outline: {title:'故事大纲',intro:'组织故事结构、章节目录、节拍与三幕式规划。',steps:['进入故事大纲，创建或编辑大纲节点/章节条目。','按故事需要安排章节顺序、层级和内容摘要。','需要把章节与具体事件对应时，继续使用章节情况或时间线事件关联功能。'],tips:'大纲用于规划结构；时间线记录故事世界内事件发生的时间，两者可以关联但不是同一份内容。'},
+  outline: {title:'故事大纲',intro:'以全书总纲、卷纲、篇纲和章节大纲整理创作计划。',steps:['进入故事大纲，按层级添加卷、篇和章节；已有旧版二级标题仍可继续使用。','大纲章节会按标题、章节编号或正文文件引用自动读取章节库记录；无需逐章手动关联。章节库中尚未纳入大纲的章节会单独列出，但不会自动插入某个篇章。','章节大纲可关联时间线事件；伏笔继续由现有伏笔管理模块统一追踪。'],tips:'大纲记录计划，章节库记录实际写作，时间线记录故事内事件。三者可以关联，但不会互相覆盖。'},
   chapterStatus: {title:'章节情况',intro:'围绕当前章节汇总事件、人物、阵营和伏笔，并承接章节与时间线的关联。',steps:['先在插件设置中配置“章节正文文件夹”，让插件知道到哪里扫描正文。','在时间线的章节库与故事时间功能中扫描/管理章节。','为章节设置故事时间，并关联对应时间线事件。','打开章节情况查看当前章节的事件、人物、阵营和伏笔信息。'],tips:'一个章节可以关联多个事件，一个事件也可以关联多个章节；请按实际叙事关系建立关联。'},
   plots: {title:'伏笔管理',intro:'从时间线事件中汇总情节线，追踪埋设、推进与回收。',steps:['在时间线事件中填写一致的情节线/伏笔名称。','在相关事件中持续使用同一名称，标记埋设、推进或回收信息。','打开伏笔管理，筛选未回收或已回收情节线。','点击条目回看组成该情节线的事件。'],tips:'时间线事件是伏笔信息的来源；伏笔页负责聚合展示，不需要在伏笔页重复录入事件。'},
   calendar: {title:'故事日历',intro:'使用当前世界线独立的虚构历法，统一浏览时间线事件、人物档案、人物关系、阵营组织、章节和世界观时间。日历只读取故事资料，不展示世界线变更日志或人物资料修改历史。',steps:['先打开日历右上角的历法设置，定义年份、月份天数、周制、闰年和季节。','选择年、月、周或日视图浏览故事时间；默认显示已接入模块的时间资料。','精确日期显示在对应日期，起止时间明确的持续事项显示跨日范围；月份、年份、季节、多时间段或未知时间会进入范围事件区域。','点击已有条目可以跳回原模块；在日期格、日历主体或范围事件区域右键，可创建自定义内容。','切换世界线时，日历自动使用该世界线自己的历法配置和对应时间数据，自定义日历内容也按世界线隔离。'],tips:'日历统一读取原模块数据，不复制或改写原始资料。只有明确的故事时间会进入日历；现实编辑时间不会被误当成故事时间。修改历法规则前会保存旧版本并提示重新解释既有故事时间。'},
@@ -6205,26 +6827,16 @@ function rwGetStoryYearLabel(yearText, monthText, explicitYear) {
     var month = monthText != null && monthText !== '' ? monthText : parsed.calendarMonth;
     var storyYear = rwCalendarStoryYearNumber(parsed, month, explicitYear);
     if (storyYear === null || month == null || month === '') return String(yearText || '');
-    if(ACTIVE_STORY_CALENDAR&&ACTIVE_STORY_CALENDAR.config)return (ACTIVE_STORY_CALENDAR.config.eraName?ACTIVE_STORY_CALENDAR.config.eraName+' ':'')+(storyYear<0?'前'+Math.abs(storyYear):String(storyYear))+'年';
+    if(ACTIVE_STORY_CALENDAR&&ACTIVE_STORY_CALENDAR.config)return rwCalendarFormatYear(storyYear,ACTIVE_STORY_CALENDAR.config);
     return formatSortValue(storyYear);
 }
 function rwGetCalendarSortValue(yearText, monthText, explicitYear) {
-    var parsed = parseHistoricalDate(yearText);
-    if (!parsed || parsed.sortValue == null) return null;
-    var month = monthText != null && monthText !== '' ? monthText : parsed.calendarMonth;
-    if (ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config && typeof rwCalendarParseDate === 'function') {
-        var raw = String(yearText || '').trim();
-        if (month != null && month !== '' && raw.indexOf(String(month)) < 0) raw += ' ' + String(month);
-        var customDate = rwCalendarParseDate(raw, ACTIVE_STORY_CALENDAR.config);
-        if (customDate && customDate.start != null) return customDate.start + (customDate.precision === 'day' ? 0.5 : 0.25);
-        if (month != null && month !== '') return null;
-    }
-    if (month == null || month === '') return parsed.sortValue;
-    var storyYear = rwCalendarStoryYearNumber(parsed, month, explicitYear);
-    var order = rwCalendarMonthOrder(month);
-    if (storyYear === null || order === null) return parsed.sortValue;
-    if (parsed.era === 'modern') { var day = parsed.day || 1; return storyYear * 10000 + (order + 1) * 100 + day; }
-    return storyYear + order / Math.max(1, rwCalendarMonthNames().length);
+    if (!ACTIVE_STORY_CALENDAR || !ACTIVE_STORY_CALENDAR.config) return null;
+    if (!ACTIVE_STORY_CALENDAR || !ACTIVE_STORY_CALENDAR.config || typeof RW_SHARED_CALENDAR_PARSE_DATE !== 'function') return null;
+    var raw = String(yearText || '').trim();
+    if (monthText != null && monthText !== '' && raw.indexOf(String(monthText)) < 0) raw += ' ' + String(monthText);
+    var customDate = RW_SHARED_CALENDAR_PARSE_DATE(raw, ACTIVE_STORY_CALENDAR.config);
+    return customDate && customDate.start != null ? Number(customDate.start) : null;
 }
 function parseHistoricalDate(str) {
     if (!str || !String(str).trim()) return null;
@@ -6371,9 +6983,9 @@ parseHistoricalDate = function(value) {
         }
     }
     // 新历法序数成为现有时间比较器的底层排序值，避免日历与人物/关系/时间线各算一套。
-    if (ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config && !ACTIVE_STORY_CALENDAR._calendarParsing && typeof rwCalendarParseDate === 'function') {
+    if (ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config && !ACTIVE_STORY_CALENDAR._calendarParsing && typeof RW_SHARED_CALENDAR_PARSE_DATE === 'function') {
         ACTIVE_STORY_CALENDAR._calendarParsing = true;
-        try { var custom = rwCalendarParseDate(raw, ACTIVE_STORY_CALENDAR.config); if (custom && custom.start != null) { parsed.calendarPrecision = custom.precision; parsed.calendarStartOrdinal = custom.start; parsed.calendarEndOrdinal = custom.end; parsed.calendarSortValue = custom.start + (custom.precision === 'day' ? 0.5 : 0.25); parsed.sortValue = parsed.calendarSortValue; if(custom.month!=null){parsed.calendarMonthOrder=custom.month;parsed.calendarMonthIndex=custom.month+1;var customMonth=rwCalendarMonthAt(custom.year,custom.month,ACTIVE_STORY_CALENDAR.config);if(customMonth)parsed.calendarMonth=customMonth.name;}if(parsed.year!=null)parsed.storyYear=rwHistoricalYearNumber(parsed); } else if (custom && custom.precision === 'unknown' && /(?:月|旬|周|星期)/.test(raw)) { parsed.calendarPrecision = 'unknown'; parsed.calendarSortValue = null; parsed.sortValue = null; } }
+        try { var custom = RW_SHARED_CALENDAR_PARSE_DATE(raw, ACTIVE_STORY_CALENDAR.config); if (custom && custom.start != null) { parsed.calendarPrecision = custom.precision; parsed.calendarStartOrdinal = custom.start; parsed.calendarEndOrdinal = custom.end; parsed.calendarSortValue = Number(custom.start); parsed.sortValue = parsed.calendarSortValue; if(custom.month!=null){parsed.calendarMonthOrder=custom.month;parsed.calendarMonthIndex=custom.month+1;var customMonth=typeof RW_SHARED_CALENDAR_MONTH_AT==='function'?RW_SHARED_CALENDAR_MONTH_AT(custom.year,custom.month,ACTIVE_STORY_CALENDAR.config):null;if(customMonth)parsed.calendarMonth=customMonth.name;}if(custom.year!=null&&ACTIVE_STORY_CALENDAR.config.eraName&&raw.indexOf(String(ACTIVE_STORY_CALENDAR.config.eraName))>=0){parsed.year=custom.year;parsed.era='calendar';parsed.calendarEraName=ACTIVE_STORY_CALENDAR.config.eraName;}else if(parsed.year==null&&custom.year!=null){parsed.year=custom.year;parsed.era='calendar';parsed.calendarEraName=ACTIVE_STORY_CALENDAR.config.eraName||'';}if(parsed.year!=null)parsed.storyYear=rwHistoricalYearNumber(parsed); } else if (custom && custom.precision === 'unknown' && parsed.era !== 'chapter') { parsed.calendarPrecision = 'unknown'; parsed.calendarStartOrdinal = null; parsed.calendarEndOrdinal = null; parsed.calendarSortValue = null; parsed.sortValue = null; parsed.storyYear = null; } }
         finally { ACTIVE_STORY_CALENDAR._calendarParsing = false; }
     }
     return parsed;
@@ -6402,9 +7014,10 @@ function formatSortValue(sortValue) {
 }
 
 function getTimeSortValue(str) {
+    if (!ACTIVE_STORY_CALENDAR || !ACTIVE_STORY_CALENDAR.config) return null;
     if (!str || !String(str).trim()) return null;
     var p = parseHistoricalDate(str);
-    return p && p.sortValue !== null ? p.sortValue : null;
+    return p && p.era !== 'chapter' && p.calendarStartOrdinal != null ? Number(p.calendarStartOrdinal) : null;
 }
 
 function isTimeFilterActive(plugin) {
@@ -6509,13 +7122,14 @@ function collectDeadAfterAppearIssues(view) {
 function getRecentIntimacyHistory(plugin, limit) {
     var history = (plugin && plugin._intimacyHistory) || [];
     var sorted = history.slice().sort(function(a, b) {
-        var da = a.recordDate || a.timestamp || '';
-        var db = b.recordDate || b.timestamp || '';
-        if (da !== db) return String(db).localeCompare(String(da));
-        var sa = getRecordSortValue(a);
-        var sb = getRecordSortValue(b);
-        if (sa !== null && sb !== null) return sb - sa;
-        return 0;
+        var da = a.timestamp || a.eventYear || '';
+        var db = b.timestamp || b.eventYear || '';
+        var av = rwGetGlobalStoryTimeValue(da), bv = rwGetGlobalStoryTimeValue(db);
+        if (av == null || bv == null) {
+            if (av == null && bv == null) return Number(b.timestamp || 0) - Number(a.timestamp || 0);
+            return av == null ? 1 : -1;
+        }
+        return bv - av;
     });
     if (limit && sorted.length > limit) return sorted.slice(0, limit);
     return sorted;
@@ -7046,7 +7660,7 @@ function refreshCharView(app, options) {
 
 function rwHistoricalYearNumber(parsed) {
     if (!parsed || parsed.sortValue === null || parsed.era === 'chapter' || parsed.era === 'unknown') return null;
-    if (parsed.era === 'modern') return parsed.year;
+    if (parsed.era === 'modern' || parsed.era === 'calendar') return parsed.year;
     return parsed.era === 'bc' ? -Math.abs(parsed.year) : Math.abs(parsed.year);
 }
 function rwAgeAtTime(birthValue, timeValue) {
@@ -7089,7 +7703,9 @@ function getCharLifecycle(view, char) {
     var firstAppearChapter = rwResolveChapterRecord(settings, firstAppear) || (bodyFirstAppear && bodyFirstAppear.chapter) || null;
     var firstAppearStoryTime = firstAppearIsAuto ? (bodyFirstAppear && !bodyFirstAppear.timeAmbiguous ? (bodyFirstAppear.storyTime || '') : '') : rwResolveStoryTimeReference(settings, firstAppear);
     if (!firstAppearStoryTime && !firstAppearIsAuto && bodyFirstAppear && !bodyFirstAppear.timeAmbiguous) firstAppearStoryTime = bodyFirstAppear.storyTime || '';
-    var firstAppearParsed = parseHistoricalDate(firstAppearStoryTime);
+    var firstAppearParsed = bodyFirstAppear && bodyFirstAppear.timeIsRange
+        ? parseHistoricalDate(bodyFirstAppear.storyTimeStart || '') : parseHistoricalDate(firstAppearStoryTime);
+    // 跨度章节的首次正文出现位置未知，不把整段时间压成精确年龄节点。
     // 如果时间线章节库尚未为该章设置故事时间，不把章节序号伪装成生命年份节点。
     if (firstAppearParsed && firstAppearParsed.era === 'chapter') firstAppearParsed = null;
     var firstAppearChapterLabel = '';
@@ -7112,7 +7728,8 @@ function getCharLifecycle(view, char) {
         birthParsed: parseHistoricalDate(birth),
         deathParsed: parseHistoricalDate(death),
         firstAppearParsed: firstAppearParsed,
-        ageAtFirstAppear: rwAgeAtTime(birth, firstAppearStoryTime),
+        ageAtFirstAppear: bodyFirstAppear && bodyFirstAppear.timeIsRange ? null : rwAgeAtTime(birth, firstAppearStoryTime),
+        firstAppearTimeRange: bodyFirstAppear && bodyFirstAppear.timeIsRange ? { start: bodyFirstAppear.storyTimeStart || '', end: bodyFirstAppear.storyTimeEnd || '', startOrdinal: bodyFirstAppear.storyTimeStartOrdinal, endOrdinal: bodyFirstAppear.storyTimeEndOrdinal } : null,
         lifespan: rwAgeAtTime(birth, death)
     };
 }
@@ -7124,6 +7741,10 @@ var MyView = /** @class */ (function (_super) {
         _this.plugin = plugin;
         // 当前活动视图供 Markdown 写入辅助函数同步维护撤销快照缓存。
         plugin._rwActiveView = _this;
+        // 故事日历实现位于视图闭包内：将真正的同步函数注册到插件实例，
+        // 供闭包外的项目/世界线切换入口调用，避免跨作用域 ReferenceError。
+        plugin._rwSyncActiveStoryCalendar = function () { rwSyncActiveStoryCalendar(plugin); };
+        rwSyncActiveStoryCalendar(plugin);
         _this.chars = [];
         _this.timeline = [];
         _this.factions = [];
@@ -8151,7 +8772,8 @@ var MyView = /** @class */ (function (_super) {
             var designEntries = rwGetStoryDesignEntries(evt);
             var resolvedChapter = rwResolveChapterForEvent(self, evt);
             return linkedChapters.some(function(ch) { return ch.path === path; }) || refs.some(refMatches) || (resolvedChapter && resolvedChapter.path === path) || designEntries.some(function (d) { return d.chapter && refMatches(d.chapter); });
-        }).sort(function (a, b) { return Number(a._lineIndex || 0) - Number(b._lineIndex || 0); });
+        });
+        events = getSortedTimelineEvents(events);
         var chars = [];
         (chapterRecord && chapterRecord.mentions || []).forEach(function (name) { if (name && chars.indexOf(name) < 0) chars.push(name); });
         var plotGroups = {};
@@ -8189,7 +8811,8 @@ var MyView = /** @class */ (function (_super) {
                 String(raw || '').split(/[、,，;；]/).map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (org) { addFactionMember(org, name, false); });
             } else {
                 var relevantTimes = events.filter(function (evt) { return String([evt.event, evt.title, evt.content, evt.description, evt.people, evt.characters, evt.character].join(' ')).indexOf(name) >= 0; }).map(function (evt) { return evt.storyYear || evt.chapterStoryTime || evt.year || ''; });
-                var progress = relevantTimes.length ? relevantTimes[0] : (self.plugin.settings.currentTimePoint || '');
+                var chapterProgressInfo = rwGetChapterStoryTimeInfo(chapterRecord && chapterRecord.storyTime || '');
+                var progress = chapterProgressInfo.end || (relevantTimes.length ? relevantTimes[0] : (self.plugin.settings.currentTimePoint || ''));
                 records.forEach(function (r) {
                     if (r.type === '组织解散') return;
                     var state = classifyOrgMembershipAtProgress(r, progress, records);
@@ -8210,14 +8833,23 @@ var MyView = /** @class */ (function (_super) {
         var chapterTimeDisplay = chapterTime ? chapterTime + (chapterLabel ? ' · ' + chapterLabel : '') : '';
         var timeSection = container.createEl('section', { cls: 'rw-chapter-status-section rw-chapter-current-time' });
         timeSection.createEl('h4', { text: '⏳ 本章时间' });
-        timeSection.createEl('div', { text: chapterTimeDisplay || '尚未设置本章故事时间，可在「时间线 → 章节库与故事时间」中设置。', cls: chapterTime ? 'rw-chapter-current-time-value' : 'my-char-muted' });
+        timeSection.createEl('div', { text: rwAppendEraHint(this.plugin,chapterTimeDisplay || '') || '尚未设置本章故事时间，可在「时间线 → 章节库与故事时间」中设置。', cls: chapterTime ? 'rw-chapter-current-time-value' : 'my-char-muted' });
         if (chapterTime) {
-            var parsedChapterTime = parseHistoricalDate(chapterDefaultTime);
+            var chapterTimeInfo = rwGetChapterStoryTimeInfo(chapterTime);
             var sameYearEvents = (self.timeline || []).filter(function (evt) {
                 var raw = evt.storyYear || evt.chapterStoryTime || evt.year || '';
-                var parsedEvent = parseHistoricalDate(raw);
-                return parsedChapterTime && parsedEvent && parsedChapterTime.sortValue != null && parsedEvent.sortValue != null && Math.floor(Math.abs(parsedChapterTime.sortValue)) === Math.floor(Math.abs(parsedEvent.sortValue)) && ((parsedChapterTime.sortValue < 0) === (parsedEvent.sortValue < 0));
-            }).sort(function(a,b){ return Number(a._lineIndex || 0) - Number(b._lineIndex || 0); });
+                if (chapterTimeInfo.segments && chapterTimeInfo.segments.length) {
+                    var eventDate = rwSafeCalendarParseDate(raw + (evt.month && evt.month !== '未标注' && String(raw).indexOf(String(evt.month)) < 0 ? ' ' + evt.month : ''), (typeof ACTIVE_STORY_CALENDAR !== 'undefined' && ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config));
+                    if (eventDate && eventDate.start != null && eventDate.end != null) {
+                        return chapterTimeInfo.segments.some(function(segment) { return segment.startOrdinal != null && segment.endOrdinal != null && eventDate.start < segment.endOrdinal && eventDate.end > segment.startOrdinal; });
+                    }
+                }
+                var parsedChapterTime = parseHistoricalDate(chapterDefaultTime), parsedEvent = parseHistoricalDate(raw);
+                var chapterYear = parsedChapterTime && (parsedChapterTime.storyYear != null ? parsedChapterTime.storyYear : rwHistoricalYearNumber(parsedChapterTime));
+                var eventYear = parsedEvent && (parsedEvent.storyYear != null ? parsedEvent.storyYear : rwHistoricalYearNumber(parsedEvent));
+                return chapterYear != null && eventYear != null && Number(chapterYear) === Number(eventYear);
+            });
+            sameYearEvents = getSortedTimelineEvents(sameYearEvents);
             var yearPreview = timeSection.createEl('details', { cls: 'rw-chapter-year-events-preview' });
             yearPreview.createEl('summary', { text: '预览本年份时间线事件（' + sameYearEvents.length + '）' });
             var yearBody = yearPreview.createEl('div', { cls: 'rw-chapter-year-events-list' });
@@ -8241,23 +8873,23 @@ var MyView = /** @class */ (function (_super) {
                 var outlineFile = await rwResolveConfiguredFile(self.plugin, 'outlineFilePath', RW_OUTLINE_FILE);
                 if (!outlineFile) { outlineSection.empty(); outlineSection.createEl('p', { text: '尚未配置故事大纲文件。', cls: 'my-char-muted' }); return; }
                 var outlineMd = await self.app.vault.read(outlineFile);
-                var outlineRe = /^##\s+(.+)\s*$/gm, om, outlineMatches = [];
-                while ((om = outlineRe.exec(outlineMd))) outlineMatches.push({ title: om[1].trim(), start: om.index, end: outlineRe.lastIndex });
+                var outlineParsed = rwParseOutlineNodes(outlineMd), outlineMatches = outlineParsed.leaves.map(function(n) { return { title: n.title, start: n.start, end: n.end, bodyEnd: n.bodyEnd, headingEnd: n.headingEnd, node: n }; });
                 var normalizeTitle = function (v) { return String(v || '').replace(/\.md$/i, '').replace(/[：:：\s_-]+/g, '').toLowerCase(); };
-                var targetOutline = null;
-                outlineMatches.forEach(function (x, i) {
-                    var bodyEnd = i + 1 < outlineMatches.length ? outlineMatches[i + 1].start : outlineMd.length;
-                    var a = normalizeTitle(x.title), b = normalizeTitle(basename);
-                    var outlineNo = rwExtractChapterNumber(x.title), fileNo = rwExtractChapterNumber(basename);
-                    if (x.title === basename || a === b || (outlineNo != null && fileNo != null && Number(outlineNo) === Number(fileNo)) || (b && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0))) targetOutline = { title: x.title, body: outlineMd.slice(x.end, bodyEnd).replace(/\n?<!--\s*rw-timeline-events:[^>]*-->\s*/ig, '').trim() };
-                });
+                var targetOutline = null, outlinePath = rwGetOutlinePath(self.plugin), manualLinks = self.plugin.settings.outlineChapterLinks || {};
+                var chapterRecords = self.plugin.settings.chapterLibrary && Array.isArray(self.plugin.settings.chapterLibrary.chapters) ? self.plugin.settings.chapterLibrary.chapters : [];
+                var matchedChapter = chapterRecords.filter(function(ch) { return ch && ch.path === path; })[0] || rwResolveChapterRecord(self.plugin.settings, basename);
+                // 先按大纲条目自动解析到章节库记录；旧版本手动关联仅作兼容回退。
+                var automaticMatches = outlineMatches.filter(function(x) { var resolved = rwResolveOutlineChapterFromLibrary(self.plugin.settings, x.node); return resolved && matchedChapter && resolved.path === matchedChapter.path; });
+                var manuallyLinked = outlineMatches.filter(function(x) { return manualLinks[rwOutlineChapterLinkKey(outlinePath,x.node)] === path; });
+                var chosenNode = automaticMatches.length === 1 ? automaticMatches[0] : (!automaticMatches.length && manuallyLinked.length === 1 ? manuallyLinked[0] : null);
+                if (chosenNode) targetOutline = { title: chosenNode.title, body: outlineMd.slice(chosenNode.headingEnd, chosenNode.bodyEnd).replace(/\n?<!--\s*rw-timeline-events:[^>]*-->\s*/ig, '').trim() };
                 outlineSection.empty(); outlineSection.createEl('h4', { text: '📖 本章大纲' });
                 if (targetOutline && targetOutline.body) {
                     outlineSection.createEl('div', { cls: 'rw-chapter-outline-title', text: targetOutline.title });
                     var outlineBody = outlineSection.createEl('div', { cls: 'rw-outline-rendered markdown-rendered' });
                     rwRenderMarkdown(self.app, targetOutline.body, outlineBody, self);
                 } else {
-                    outlineSection.createEl('p', { text: '故事大纲中尚未找到与当前正文「' + basename + '」对应的章节。请确保大纲的二级标题与正文文件名一致。', cls: 'my-char-muted' });
+                    outlineSection.createEl('p', { text: '故事大纲中尚未找到与当前正文「' + basename + '」对应的章节。请确保章节大纲标题与正文文件名或章节编号一致。', cls: 'my-char-muted' });
                 }
             } catch (err) {
                 outlineSection.empty(); outlineSection.createEl('h4', { text: '📖 本章大纲' });
@@ -8363,6 +8995,12 @@ var MyView = /** @class */ (function (_super) {
     // 不创建第二份人物/关系/事件数据；所有内容均来自当前项目、世界线和章节库。
     MyView.prototype.renderWritingTab = function (container) {
         var self = this;
+        // 正在写作每次渲染都同步当前世界线历法，避免沿用其他标签页/旧世界线的日历配置。
+        // 公元前纪年（如“公元前167年”）必须交由当前世界线日历解析后再判断前文先后。
+        if (self.plugin && typeof rwSyncActiveStoryCalendar === 'function') rwSyncActiveStoryCalendar(self.plugin);
+        // 本次渲染只获取一次当前世界线历法配置，并显式传给所有写作时间解析入口。
+        var activeWritingWorldline = rwGetActiveWorldline(self.plugin);
+        var writingCalendarConfig = ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config; // 使用刚才同步完成的同一对象，避免再次规范化产生引用分叉。
         container.empty();
         container.classList.add('my-char-scroll-section', 'rw-writing-view');
         var file = this._activeChapterFile || (this.app.workspace.getActiveFile ? this.app.workspace.getActiveFile() : null);
@@ -8502,67 +9140,200 @@ var MyView = /** @class */ (function (_super) {
         history.id = 'rw-writing-history';
         history.setAttribute('data-rw-writing-section', 'history');
         history.createEl('h4', { text: '🕰️ 人物前文出场回顾' });
-        var writingCutoff = String(chapter && chapter.storyTime || self.plugin.settings.currentTimePoint || '').trim();
-        var writingCutoffParsed = writingCutoff ? parseHistoricalDate(writingCutoff) : null;
+        // 逐个尝试当前章节时间与当前世界线时间点：章节记录中的旧值/无效值不得遮蔽有效的全局时间点。
+        // 所有候选都交给同一套当前世界线日历解析器，不使用公历年份或字符串比较。
+        var writingCutoffCandidates = [
+            chapter && chapter.storyTime,
+            self.plugin.settings && self.plugin.settings.currentTimePoint,
+            activeWritingWorldline && activeWritingWorldline.currentTimePoint
+        ].map(function (value) { return String(value == null ? '' : value).trim(); }).filter(Boolean);
+        var writingCutoff = '';
+        var writingCutoffInterval = null;
+        for (var wci = 0; wci < writingCutoffCandidates.length; wci++) {
+            var candidateInterval = rwGetWritingChapterCalendarInterval(writingCutoffCandidates[wci], writingCalendarConfig);
+            if (candidateInterval) {
+                writingCutoff = writingCutoffCandidates[wci];
+                writingCutoffInterval = candidateInterval;
+                break;
+            }
+        }
         if (!names.length) history.createEl('p', { text: '建立本章人物出场索引后，这里会列出人物此前出现过的章节。', cls: 'my-char-muted' });
-        else if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) history.createEl('p', { text: '请先为本章设置故事时间，才能安全地区分前文与后续章节，避免提前看到未来剧情。', cls: 'my-char-muted' });
+        else if (!writingCutoffInterval) history.createEl('p', { text: '当前章节故事时间尚不能由本世界线日历解析。以下先按章节正文顺序回顾此前章节；这只表示文本前文，不代表已经确认故事世界内的时间先后。', cls: 'my-char-muted' });
+        var historyConfirmedCount = 0, historyPendingCount = 0;
+        var currentChapterNumber = chapter && chapter.chapterNumber != null ? Number(chapter.chapterNumber) : rwExtractChapterNumber(basename);
+        var currentChapterPosition = library.chapters.indexOf(chapter);
         names.forEach(function (name) {
-            if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) return;
-            var entries = rwGetChapterAppearanceEntries(self.plugin.settings, name, writingCutoff, true)
-                .filter(function (entry) { return entry.chapter && entry.chapter.path !== path && entry.sortValue != null && entry.sortValue < writingCutoffParsed.sortValue; })
-                .sort(function (a, b) { return (a.sortValue == null ? -Infinity : a.sortValue) - (b.sortValue == null ? -Infinity : b.sortValue); });
-            if (!entries.length) return;
-            var person = history.createEl('details', { cls: 'rw-writing-history-person rw-writing-disclosure' });
-            person.createEl('summary', { text: name + ' · 此前出现 ' + entries.length + ' 次（显示最近 3 次）' });
-            entries.slice(-3).reverse().forEach(function (entry) {
-                var row = person.createEl('div', { cls: 'rw-chapter-entity-row' });
-                var info = row.createEl('div');
-                info.createEl('span', { text: (entry.timeLabel || '时间未标注') + ' · ' + entry.title });
-                info.createEl('div', { text: entry.detail, cls: 'my-char-muted' });
-                var open = row.createEl('button', { text: '打开前文', cls: 'my-char-btn-ghost my-char-btn-sm' });
-                open.addEventListener('click', function () {
-                    var target = self.app.vault.getAbstractFileByPath(entry.chapter.path);
-                    if (target) self.app.workspace.getLeaf(true).openFile(target);
-                });
+            // 先取回完整人物正文出场索引；章节前后关系与故事世界时间关系分开判断。
+            // 有可解析历法时严格按日历比较；当前章节时间缺失时，前文回顾退回章节正文顺序，避免整块资料消失。
+            var allEntries = rwGetChapterAppearanceEntries(self.plugin.settings, name, '', false)
+                .filter(function (entry) { return entry.chapter && entry.chapter.path !== path; });
+            var entries = [], pendingEntries = [];
+            allEntries.forEach(function (entry, originalIndex) {
+                var chapterInterval = rwGetWritingChapterCalendarInterval(entry.chapter.storyTime || '', writingCalendarConfig);
+                var item = { entry: entry, interval: chapterInterval, originalIndex: originalIndex };
+                if (!writingCutoffInterval) {
+                    var entryChapterNumber = entry.chapter.chapterNumber != null ? Number(entry.chapter.chapterNumber) : rwExtractChapterNumber(entry.chapter.name || entry.chapter.path);
+                    var entryPosition = library.chapters.indexOf(entry.chapter);
+                    var isEarlierChapter = currentChapterNumber != null && entryChapterNumber != null
+                        ? entryChapterNumber < currentChapterNumber
+                        : currentChapterPosition >= 0 && entryPosition >= 0 && entryPosition < currentChapterPosition;
+                    if (isEarlierChapter) {
+                        item.pendingReason = '按章节顺序属于前文；故事时间尚未通过当前世界线日历确认';
+                        entries.push(item);
+                    }
+                    return;
+                }
+                if (!chapterInterval) {
+                    item.pendingReason = '章节时间未能由当前世界线日历可靠解析';
+                    pendingEntries.push(item);
+                } else if (chapterInterval.end <= writingCutoffInterval.start) {
+                    entries.push(item);
+                } else if (chapterInterval.start < writingCutoffInterval.end) {
+                    item.pendingReason = '章节时间精度不足或与本章时间范围重叠，无法确认具体先后';
+                    pendingEntries.push(item);
+                }
+                // 有效历法时间下，明确晚于当前章节时间范围的记录不显示，避免未来剧情剧透。
             });
+            entries.sort(function (a, b) {
+                if (!writingCutoffInterval) {
+                    var an = a.entry.chapter.chapterNumber != null ? Number(a.entry.chapter.chapterNumber) : rwExtractChapterNumber(a.entry.chapter.name || a.entry.chapter.path);
+                    var bn = b.entry.chapter.chapterNumber != null ? Number(b.entry.chapter.chapterNumber) : rwExtractChapterNumber(b.entry.chapter.name || b.entry.chapter.path);
+                    if (an != null && bn != null && an !== bn) return an - bn;
+                } else if (a.interval && b.interval && a.interval.start !== b.interval.start) return a.interval.start - b.interval.start;
+                return a.originalIndex - b.originalIndex;
+            });
+            pendingEntries.sort(function (a, b) {
+                var av = a.interval ? a.interval.start : Infinity;
+                var bv = b.interval ? b.interval.start : Infinity;
+                return av - bv || a.originalIndex - b.originalIndex;
+            });
+            if (entries.length) {
+                historyConfirmedCount += entries.length;
+                var person = history.createEl('details', { cls: 'rw-writing-history-person rw-writing-disclosure' });
+                person.createEl('summary', { text: name + ' · 此前出现 ' + entries.length + ' 次（显示最近 3 次）' });
+                entries.slice(-3).reverse().forEach(function (item) {
+                    var entry = item.entry;
+                    var row = person.createEl('div', { cls: 'rw-chapter-entity-row' });
+                    var info = row.createEl('div');
+                    info.createEl('span', { text: rwAppendEraHint(self.plugin, entry.timeLabel || '') + ' · ' + entry.title });
+                    info.createEl('div', { text: entry.detail, cls: 'my-char-muted' });
+                    if (!writingCutoffInterval) info.createEl('div', { text: '按章节顺序列为前文；故事时间待日历确认', cls: 'my-char-muted' });
+                    var open = row.createEl('button', { text: '打开前文', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                    open.addEventListener('click', function () {
+                        var target = self.app.vault.getAbstractFileByPath(entry.chapter.path);
+                        if (target) self.app.workspace.getLeaf(true).openFile(target);
+                    });
+                });
+            }
+            if (pendingEntries.length) {
+                historyPendingCount += pendingEntries.length;
+                var pendingPerson = history.createEl('details', { cls: 'rw-writing-history-person rw-writing-disclosure rw-writing-time-pending' });
+                pendingPerson.createEl('summary', { text: name + ' · 时间待确认 ' + pendingEntries.length + ' 次' });
+                pendingEntries.forEach(function (item) {
+                    var entry = item.entry;
+                    var row = pendingPerson.createEl('div', { cls: 'rw-chapter-entity-row' });
+                    var info = row.createEl('div');
+                    info.createEl('span', { text: rwAppendEraHint(self.plugin, entry.timeLabel || '时间未标注') + ' · ' + entry.title });
+                    info.createEl('div', { text: entry.detail, cls: 'my-char-muted' });
+                    info.createEl('div', { text: item.pendingReason, cls: 'my-char-muted' });
+                    var open = row.createEl('button', { text: '打开前文', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                    open.addEventListener('click', function () {
+                        var target = self.app.vault.getAbstractFileByPath(entry.chapter.path);
+                        if (target) self.app.workspace.getLeaf(true).openFile(target);
+                    });
+                });
+            }
         });
-        if (names.length && writingCutoffParsed && writingCutoffParsed.sortValue != null && !names.some(function (name) { return rwGetChapterAppearanceEntries(self.plugin.settings, name, writingCutoff, true).some(function (entry) { return entry.chapter && entry.chapter.path !== path && entry.sortValue != null && entry.sortValue < writingCutoffParsed.sortValue; }); })) {
+        if (names.length && !historyConfirmedCount && !historyPendingCount) {
             history.createEl('p', { text: '暂时没有可回顾的前文出场记录。请先扫描章节库，并确保此前章节已建立人物出场索引和故事时间。', cls: 'my-char-muted' });
         }
         var priorEvents = container.createEl('section', { cls: 'rw-chapter-status-section rw-writing-prior-events' });
         priorEvents.id = 'rw-writing-prior-events';
         priorEvents.setAttribute('data-rw-writing-section', 'events');
         priorEvents.createEl('h4', { text: '📚 本章之前的相关事件' });
-        if (!writingCutoffParsed || writingCutoffParsed.sortValue == null) {
-            priorEvents.createEl('p', { text: '设置本章故事时间后，才能按时间筛选前情事件，避免把后续剧情提前展示。', cls: 'my-char-muted' });
+        // 时间解析诊断面板已移除；保留底层解析与内部错误记录，不在创作界面展示。
+        var prior = [], ongoing = [], timePending = [], matchedEventCount = 0;
+        var timelineEvents = Array.isArray(self.timeline) ? self.timeline : [];
+        if (!names.length) {
+            priorEvents.createEl('p', { text: '当前章节尚未识别人物，因此暂时无法按人物筛选时间线事件。请确认章节人物索引已建立。', cls: 'my-char-muted' });
+        } else if (!timelineEvents.length) {
+            priorEvents.createEl('p', { text: '当前世界线时间线尚未读取到事件。请检查世界线时间线文件是否已配置，以及时间线 Tab 是否能正常显示事件。', cls: 'my-char-muted' });
         } else {
-            var prior = (self.timeline || []).map(function (evt) {
-                var rawTime = evt.storyYear || evt.chapterStoryTime || evt.year || '';
-                var parsed = rawTime ? parseHistoricalDate(rawTime) : null;
-                return { event: evt, parsed: parsed };
-            }).filter(function (item) {
-                if (!item.parsed || item.parsed.sortValue == null || item.parsed.sortValue >= writingCutoffParsed.sortValue) return false;
-                var haystack = [item.event.event, item.event.title, item.event.content, item.event.description, item.event.people, item.event.characters, item.event.character].join(' ');
-                return names.some(function (name) { return haystack.indexOf(name) >= 0; });
-            }).sort(function (a, b) { return a.parsed.sortValue - b.parsed.sortValue; });
-            if (!prior.length) priorEvents.createEl('p', { text: '没有找到早于本章时间、且涉及本章人物的时间线事件。', cls: 'my-char-muted' });
-            var visiblePrior = prior.slice(-3).reverse();
-            var hiddenPrior = prior.slice(0, Math.max(0, prior.length - 3)).reverse();
-            function renderPriorEvent(parent, item) {
+            timelineEvents.forEach(function (evt, originalIndex) {
+                var personMatch = rwGetWritingEventPersonMatch(evt, names, self.chars || []);
+                if (!personMatch) return;
+                matchedEventCount++;
+                var interval = rwGetWritingEventCalendarInterval(evt, writingCalendarConfig);
+                var item = { event: evt, interval: interval, personMatch: personMatch, originalIndex: originalIndex };
+                if (!interval) {
+                    item.pendingReason = '事件时间未能由当前世界线日历解析';
+                    timePending.push(item);
+                    return;
+                }
+                if (!writingCutoffInterval) {
+                    item.pendingReason = '当前章节时间尚未由当前世界线日历解析，暂不能判断事件先后';
+                    timePending.push(item);
+                    return;
+                }
+                if (interval.end <= writingCutoffInterval.start) prior.push(item);
+                else if (interval.start < writingCutoffInterval.end && interval.end >= writingCutoffInterval.start) {
+                    // A confirmed range crossing the chapter's start is ongoing context;
+                    // same-precision overlap is left pending rather than guessed.
+                    if (interval.start < writingCutoffInterval.start && interval.end > writingCutoffInterval.start) ongoing.push(item);
+                    else { item.pendingReason = '事件时间与本章时间范围重叠，无法确认具体先后'; timePending.push(item); }
+                }
+                // Events wholly after the chapter are deliberately excluded to avoid spoilers.
+            });
+            prior.sort(function (a, b) { return a.interval.start - b.interval.start || a.originalIndex - b.originalIndex; });
+            ongoing.sort(function (a, b) { return a.interval.start - b.interval.start || a.originalIndex - b.originalIndex; });
+            timePending.sort(function (a, b) {
+                var av = a.interval ? a.interval.start : Infinity, bv = b.interval ? b.interval.start : Infinity;
+                return av - bv || a.originalIndex - b.originalIndex;
+            });
+            function renderWritingPriorEvent(parent, item, label) {
                 var evt = item.event;
                 var row = parent.createEl('div', { cls: 'rw-chapter-entity-row rw-writing-prior-event-row' });
                 var info = row.createEl('div');
-                info.createEl('strong', { text: String(evt.storyYear || evt.chapterStoryTime || evt.year || '时间未标注') + ' · ' + String(evt.event || evt.title || '未命名事件') });
-                var meta = [evt.plotLine, evt.plotStatus, evt.description].filter(Boolean).join(' · ');
+                var timeLabel = item.interval && item.interval.raw || rwGetTimelineEventStoryTime(evt) || '时间未标注';
+                info.createEl('strong', { text: rwAppendEraHint(self.plugin, timeLabel) + ' · ' + String(evt.event || evt.title || evt.name || '未命名事件') });
+                var meta = [label || (item.personMatch && item.personMatch.source === 'structured' ? '人物关联' : '文本提及'), item.personMatch && item.personMatch.names.length ? item.personMatch.names.join('、') : '', evt.plotLine, evt.plotStatus, evt.description].filter(Boolean).join(' · ');
                 if (meta) info.createEl('div', { text: meta, cls: 'my-char-muted' });
                 var openEvent = row.createEl('button', { text: '查看事件', cls: 'my-char-btn-ghost my-char-btn-sm' });
                 openEvent.addEventListener('click', function () { self.tab = 'timeline'; self._pendingFocusEvent = evt; self._pendingHighlightLineIndex = evt._lineIndex != null ? evt._lineIndex : null; self.render(); });
             }
-            visiblePrior.forEach(function (item) { renderPriorEvent(priorEvents, item); });
-            if (hiddenPrior.length) {
-                var moreEvents = priorEvents.createEl('details', { cls: 'rw-writing-disclosure' });
-                moreEvents.createEl('summary', { text: '展开更早的 ' + hiddenPrior.length + ' 条相关事件' });
-                hiddenPrior.forEach(function (item) { renderPriorEvent(moreEvents, item); });
+            if (prior.length) {
+                var visiblePrior = prior.slice(-3).reverse();
+                var hiddenPrior = prior.slice(0, Math.max(0, prior.length - 3)).reverse();
+                visiblePrior.forEach(function (item) { renderWritingPriorEvent(priorEvents, item, '已发生前情'); });
+                if (hiddenPrior.length) {
+                    var moreEvents = priorEvents.createEl('details', { cls: 'rw-writing-disclosure' });
+                    moreEvents.createEl('summary', { text: '展开更早的 ' + hiddenPrior.length + ' 条相关事件' });
+                    hiddenPrior.forEach(function (item) { renderWritingPriorEvent(moreEvents, item, '已发生前情'); });
+                }
+            }
+            if (ongoing.length) {
+                var ongoingGroup = priorEvents.createEl('details', { cls: 'rw-writing-disclosure rw-writing-ongoing-events' });
+                ongoingGroup.open = true;
+                ongoingGroup.createEl('summary', { text: '正在持续 · ' + ongoing.length + ' 条' });
+                ongoing.forEach(function (item) { renderWritingPriorEvent(ongoingGroup, item, '跨越本章时间 · 持续中'); });
+            }
+            if (timePending.length) {
+                var pendingGroup = priorEvents.createEl('details', { cls: 'rw-writing-disclosure rw-writing-time-pending' });
+                pendingGroup.createEl('summary', { text: '时间待确认 · ' + timePending.length + ' 条（不擅自判断早晚）' });
+                timePending.forEach(function (item) {
+                    var evt = item.event;
+                    var row = pendingGroup.createEl('div', { cls: 'rw-chapter-entity-row rw-writing-prior-event-row' });
+                    var info = row.createEl('div');
+                    info.createEl('strong', { text: rwAppendEraHint(self.plugin, item.interval && item.interval.raw || rwGetTimelineEventStoryTime(evt) || '时间未标注') + ' · ' + String(evt.event || evt.title || evt.name || '未命名事件') });
+                    info.createEl('div', { text: item.pendingReason + (item.personMatch && item.personMatch.names.length ? ' · 涉及：' + item.personMatch.names.join('、') : ''), cls: 'my-char-muted' });
+                    var openEvent = row.createEl('button', { text: '查看事件', cls: 'my-char-btn-ghost my-char-btn-sm' });
+                    openEvent.addEventListener('click', function () { self.tab = 'timeline'; self._pendingFocusEvent = evt; self._pendingHighlightLineIndex = evt._lineIndex != null ? evt._lineIndex : null; self.render(); });
+                });
+            }
+            if (!matchedEventCount) {
+                priorEvents.createEl('p', { text: '已读取 ' + timelineEvents.length + ' 条时间线事件，但没有找到与本章人物匹配的事件。系统已检查结构化人物关联、人物别名及事件正文。', cls: 'my-char-muted' });
+            } else if (!prior.length && !ongoing.length && !timePending.length) {
+                priorEvents.createEl('p', { text: '已匹配 ' + matchedEventCount + ' 条人物相关事件，但它们均明确晚于当前章节，因此为避免剧透暂不展示。', cls: 'my-char-muted' });
             }
         }
         var current = container.createEl('details', { cls: 'rw-writing-chapter-details rw-writing-disclosure' });
@@ -8630,6 +9401,8 @@ function rwNormalizeCalendarConfig(raw, plugin) {
     if (!Array.isArray(c.specialDays)) c.specialDays = [];
     c.specialDays = c.specialDays.filter(function(x){return x&&x.name&&Number(x.month)>=0&&Number(x.month)<c.months.length&&Number(x.day)>=1;}).map(function(x){return{name:String(x.name),month:Number(x.month),day:Number(x.day)};});
     if (!Array.isArray(c.history)) c.history = [];
+    if (!Array.isArray(c.eraRecords)) c.eraRecords = [];
+    c.eraRecords = c.eraRecords.filter(function(x){return x&&x.name;}).map(function(x){return {id:String(x.id||('era-'+Math.random().toString(36).slice(2,9))),name:String(x.name||''),ruler:String(x.ruler||''),rulerCharacterId:String(x.rulerCharacterId||''),polity:String(x.polity||''),startYear:String(x.startYear||''),endYear:String(x.endYear||''),notes:String(x.notes||''),manualOnly:!!x.manualOnly};});
     return c;
 }
 function rwGetWorldlineCalendarConfig(plugin, worldline) {
@@ -8679,6 +9452,8 @@ function rwCalendarYearMonths(year,c) {
 }
 function rwCalendarYearMonthCount(year,c) { return rwCalendarYearMonths(year,c).length; }
 function rwCalendarMonthAt(year,monthIndex,c) { return rwCalendarYearMonths(year,c)[monthIndex] || null; }
+// 与解析器桥接同理：不要让外层 parseHistoricalDate 直接引用日历闭包内函数。
+RW_SHARED_CALENDAR_MONTH_AT = function(year,monthIndex,config) { return rwCalendarMonthAt(year,monthIndex,config); };
 function rwCalendarResolveBaseMonth(year,baseIndex,c) {
     var months=rwCalendarYearMonths(year,c);
     for(var i=0;i<months.length;i++) if(months[i].baseIndex===Number(baseIndex)) return i;
@@ -8708,7 +9483,7 @@ function rwCalendarFromOrdinal(ordinal,c) {
 function rwCalendarMod(n,m) { return ((n % m) + m) % m; }
 function rwCalendarChineseNumber(raw) {
     var s=String(raw||'').trim(); if (/^\d+$/.test(s)) return parseInt(s,10);
-    var map={零:0,〇:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
+    var map={零:0,〇:0,元:1,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
     if (s==='十') return 10;
     if (s.indexOf('十')>=0) { var parts=s.split('十'); return (parts[0]?map[parts[0]]*10:10)+(parts[1]?map[parts[1]]:0); }
     if (s==='廿') return 20; if (s.indexOf('廿')===0) return 20+(map[s.slice(1)]||0);
@@ -8716,17 +9491,33 @@ function rwCalendarChineseNumber(raw) {
     return map[s] == null ? null : map[s];
 }
 function rwCalendarParseDate(raw,c) {
-    var s=String(raw||'').trim(); if (!s) return {precision:'unknown',label:'时间未标注',start:null,end:null};
+    var s=String(raw||'').trim().replace(/公元\s+前/g, '公元前'); if (!s) return {precision:'unknown',label:'时间未标注',start:null,end:null};
     // 区间两端分别保留精度；不补全缺失的年月日。
     var range=s.match(/^(.+?)\s*(?:至|到|—|–|~|～)\s*(.+)$/);
     if (range) { var a=rwCalendarParseDate(range[1],c), b=rwCalendarParseDate(range[2],c); return {precision:'range',label:s,start:a.start,end:b.end,raw:s,startPrecision:a.precision,endPrecision:b.precision,uncertain:a.start==null||b.end==null}; }
     var iso=s.match(/^(\d{1,6})[-\/.](\d{1,2})(?:[-\/.](\d{1,2}))?/);
     if (iso) { var iy=Number(iso[1]), im=Number(iso[2])-1, id=iso[3]?Number(iso[3]):null; if(im>=0&&im<c.months.length){var io=rwCalendarToOrdinal(iy,im,1,c);if(id&&id<=rwCalendarMonthLength(iy,im,c))return{precision:'day',label:s,start:io+id-1,end:io+id,year:iy,month:im,day:id};return{precision:'month',label:s,start:io,end:io+rwCalendarMonthLength(iy,im,c),year:iy,month:im};}return{precision:'unknown',label:s,start:null,end:null,raw:s}; }
-    var yearMatch=s.match(/(?:公元前|前)?\s*(\d+)\s*年/);
+    var yearMatch=null, customEraYear=false;
+    if (c.eraName) {
+        var escapedEraName=String(c.eraName).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        var eraYearMatch=s.match(new RegExp(escapedEraName+'\\s*(元|[零〇一二两三四五六七八九十廿卅\\d]+)\\s*年'));
+        if(eraYearMatch){var eraYearNumber=eraYearMatch[1]==='元'?1:rwCalendarChineseNumber(eraYearMatch[1]);if(eraYearNumber!=null&&eraYearNumber>0){yearMatch=[s,String(eraYearNumber)];customEraYear=true;}}
+    }
+    if (!yearMatch) yearMatch=s.match(/^(?:公元前|公元|前)?\s*(\d+|元|[零〇一二两三四五六七八九十廿卅]+)\s*年/);
     if (!yearMatch) { var p=parseHistoricalDate(s); if (p && p.era!=='chapter' && p.year!=null) yearMatch=[s,String(Math.abs(Number(p.year)))]; }
     if (!yearMatch) return {precision:'unknown',label:s,start:null,end:null,raw:s};
-    var yearNum=Number(yearMatch[1]); var isBce=/(?:公元前|^前|\bBCE?\b|B\.C\.E?)/i.test(s),isExplicitAd=/(?:公元|\bAD\b|A\.D\.)/i.test(s);if(isBce||(!isExplicitAd&&ACTIVE_TIMELINE_ERA==='bc'))yearNum=1-yearNum;
-    var monthIndex=-1, monthToken='',yearMonths=rwCalendarYearMonths(yearNum,c),monthCandidates=yearMonths.map(function(m,i){return{month:m,index:i};}).sort(function(a,b){return String(b.month.name||'').length-String(a.month.name||'').length;});
+    var yearNum=/^\d+$/.test(String(yearMatch[1]))?Number(yearMatch[1]):rwCalendarChineseNumber(yearMatch[1]); if(yearNum==null||!isFinite(yearNum))return {precision:'unknown',label:s,start:null,end:null,raw:s}; var isBce=/(?:公元前|^前|\bBCE?\b|B\.C\.E?)/i.test(s),isExplicitAd=/(?:公元|\bAD\b|A\.D\.)/i.test(s);if(isBce||(!isExplicitAd&&!customEraYear&&ACTIVE_TIMELINE_ERA==='bc'))yearNum=1-yearNum;
+    var monthIndex=-1, monthToken='',yearMonths=rwCalendarYearMonths(yearNum,c);
+    // 语义严格区分：阿拉伯数字月份（如 7月）表示当前故事年的第七个月；
+    // 中文月份名（如 七月）是历法中的字面月份名称，必须匹配当前/历史历法配置，
+    // 绝不能仅凭汉字数字把「七月」强行解释为第七个月。
+    var arabicOrdinalMonthMatch=s.match(/(?:第\s*)?(\d{1,2})月/);
+    if(arabicOrdinalMonthMatch){
+        var arabicOrdinalMonth=Number(arabicOrdinalMonthMatch[1]);
+        if(arabicOrdinalMonth>=1&&arabicOrdinalMonth<=yearMonths.length)monthIndex=arabicOrdinalMonth-1;
+        else return {precision:'unknown',label:s,start:null,end:null,raw:s};
+    }
+    var monthCandidates=yearMonths.map(function(m,i){return{month:m,index:i};}).sort(function(a,b){return String(b.month.name||'').length-String(a.month.name||'').length;});
     var leapMonthMarker=/(?:闰|閏)(?:月|[一二三四五六七八九十])/.test(s);
     if(leapMonthMarker){if(!c.leapMonthEnabled||!rwCalendarIsLeapYear(yearNum,c))return{precision:'unknown',label:s,start:null,end:null,raw:s};for(var earlyLeap=0;earlyLeap<yearMonths.length;earlyLeap++)if(yearMonths[earlyLeap].isLeapMonth){monthIndex=earlyLeap;monthToken=yearMonths[earlyLeap].name;break;}if(monthIndex<0)return{precision:'unknown',label:s,start:null,end:null,raw:s};}
     for (var mi=0;mi<monthCandidates.length&&monthIndex<0;mi++) { var mn=String(monthCandidates[mi].month.name||''); if (mn && (s.indexOf(mn)>=0 || s.indexOf(mn+'月')>=0)) {monthIndex=monthCandidates[mi].index;monthToken=mn;break;} }
@@ -8739,7 +9530,8 @@ function rwCalendarParseDate(raw,c) {
             }
             // 只有仍使用传统十二月名称的历法，才把「八月」等名称按传统序号解释；自定义月份名不做猜测。
             if(cn&&monthIndex<0&&ACTIVE_STORY_CALENDAR&&ACTIVE_STORY_CALENDAR.config===c){var activeMonthIndex=rwGetCalendarMonthIndex(cn[1]);if(activeMonthIndex!=null)monthIndex=activeMonthIndex-1;}
-            if(cn&&monthIndex<0&&c.months.length===12){var standardSet=['正月','一月','二月','三月','四月','五月','六月','七月','八月','九月','十月','冬月','十一月','腊月','臘月','十二月'];var isStandard=c.months.every(function(m){return standardSet.indexOf(m.name)>=0;});var cnMap={'正月':0,'一月':0,'二月':1,'三月':2,'四月':3,'五月':4,'六月':5,'七月':6,'八月':7,'九月':8,'十月':9,'冬月':10,'十一月':10,'腊月':11,'臘月':11,'十二月':11};if(isStandard&&cnMap[cn[1]]!=null){var aliasId='cal-month-'+cnMap[cn[1]],aliasBase=c.months.findIndex(function(m){return m.id===aliasId;});monthIndex=rwCalendarResolveBaseMonth(yearNum,aliasBase>=0?aliasBase:cnMap[cn[1]],c);}}
+            // 中文月份名只允许按当前历法名称或历史月份 ID 匹配；
+            // 不做「七月=第七个月」等数字推断。未匹配时保持待确认，避免错配。
         }
     }
     var weekMatch=s.match(/第\s*([\d一二三四五六七八九十]+)\s*周/);
@@ -8782,7 +9574,10 @@ function rwCalendarParseDate(raw,c) {
     if (dayMatch) {var day=rwCalendarChineseNumber(dayMatch[1]);if(day&&day<=monthDays)return {precision:'day',label:s,start:monthStart+day-1,end:monthStart+day,year:yearNum,month:monthIndex,day:day};return {precision:'unknown',label:s,start:null,end:null,raw:s};}
     return {precision:'month',label:s,start:monthStart,end:monthStart+monthDays,year:yearNum,month:monthIndex};
 }
-function rwCalendarFormatYear(year,c) { var prefix=Number(year)<=0?'前'+(1-Number(year)):String(year); return (c&&c.eraName?c.eraName+' ':'')+prefix+'年'; }
+// 将闭包内真实日历解析器注册到模块级桥接，供 MyView 外部的写作与索引逻辑共用。
+RW_SHARED_CALENDAR_PARSE_DATE = function(raw, config) { return rwCalendarParseDate(raw, config); };
+
+function rwCalendarFormatYear(year,c) { var isBce=Number(year)<=0, prefix=isBce?'前'+(1-Number(year)):String(year), unit=String(c&&c.eraName||''); return (unit?(unit+(isBce&&unit==='公元'?'':' ')):'')+prefix+'年'; }
 function rwCalendarFormatDate(date,c,includeDay) {
     if (!date) return '时间未标注';
     var monthMeta=rwCalendarMonthAt(date.year,date.month,c);var result=rwCalendarFormatYear(date.year,c)+String(monthMeta&&monthMeta.name||'');
@@ -9113,7 +9908,13 @@ function rwCalendarCollectItems(view,c) {
         var chapterOpen=function(){var f=ch.path&&view.app.vault.getAbstractFileByPath(ch.path);if(f)view.app.workspace.getLeaf(true).openFile(f);};
         if(!ch.storyTime)return;
         var segments=rwSplitChapterStoryTimes(String(ch.storyTime)); if(!segments.length)segments=[String(ch.storyTime)];
-        segments.forEach(function(segment,i){add({kind:segments.length>1?'章节时间段':'章节时间',title:chapterName+(segments.length>1?' · 时间段 '+(i+1):''),startRaw:segment,rawTime:segment,subtitle:segments.length>1?'本章节包含多个故事时间段':'章节故事时间',layer:'chapters',source:ch,meta:(ch.path||ch.name||'')+'|storyTime|'+i,open:chapterOpen});});
+        segments.forEach(function(segment,i){
+            var chapterRange=rwParseChapterTimeRange(segment);
+            var chapterItem={kind:segments.length>1?'章节时间段':'章节时间',title:chapterName+(segments.length>1?' · 时间段 '+(i+1):''),rawTime:segment,subtitle:segments.length>1?'本章节包含多个故事时间段':'章节故事时间',layer:'chapters',source:ch,meta:(ch.path||ch.name||'')+'|storyTime|'+i,open:chapterOpen};
+            if(chapterRange){chapterItem.startRaw=chapterRange.start;chapterItem.endRaw=chapterRange.end;chapterItem.rangeIntent=true;}
+            else chapterItem.startRaw=segment;
+            add(chapterItem);
+        });
         var progress=String(ch.progress||ch.status||ch.completionStatus||'').trim();
         if(progress)add({kind:'章节进度',title:chapterName+' · '+progress,startRaw:segments[0],rawTime:segments[0],subtitle:'章节进度状态',layer:'chapters',meta:(ch.path||ch.name||'')+'|progress',open:chapterOpen});
         var chapterMentions=(Array.isArray(ch.mentions)?ch.mentions:[]).map(function(name){return String(name||'').trim();}).filter(Boolean).filter(function(name,index,all){return all.indexOf(name)===index;});
@@ -9134,6 +9935,80 @@ function rwCalendarCollectItems(view,c) {
     rwCalendarGetCustomEntries(view.plugin,activeWorldForImports).forEach(function(entry){add({kind:entry.kind||'自定义记录',title:entry.title||'未命名内容',startRaw:entry.startRaw||'',endRaw:entry.endRaw||'',rawTime:[entry.startRaw,entry.endRaw].filter(Boolean).join(' — ')||'时间待确定',subtitle:[entry.subtitle,entry.tags?'标签：'+entry.tags:''].filter(Boolean).join(' · '),layer:entry.importedLayer||'custom',meta:entry.sourceKey?'import:'+entry.id:entry.id,sourceKey:entry.sourceKey||'',customEntry:entry});});
     return items;
 }
+// 3.89.38 年号管理：数据保存在当前世界线 calendarConfig 中，两个入口共用。
+function rwGetEraRecords(plugin){var w=rwGetActiveWorldline(plugin);if(!w)return[];var c=rwGetWorldlineCalendarConfig(plugin,w);if(!Array.isArray(c.eraRecords))c.eraRecords=[];return c.eraRecords;}
+// 年号只作为括号内的辅助纪年；底层时间、排序坐标和原始文本均不改写。
+function rwEraChineseNumber(n){
+    n=Math.floor(Math.abs(Number(n)||0)); if(n===0)return '零';
+    var digits=['零','一','二','三','四','五','六','七','八','九'];
+    if(n<10)return digits[n];
+    if(n<20)return '十'+(n%10?digits[n%10]:'');
+    if(n<100)return digits[Math.floor(n/10)]+'十'+(n%10?digits[n%10]:'');
+    if(n<1000){var h=Math.floor(n/100),r=n%100;return digits[h]+'百'+(r===0?'':(r<10?'零':'')+rwEraChineseNumber(r));}
+    if(n<10000){var th=Math.floor(n/1000),r2=n%1000;return digits[th]+'千'+(r2===0?'':(r2<100?'零':'')+rwEraChineseNumber(r2));}
+    return String(n).split('').map(function(d){return digits[Number(d)];}).join('');
+}
+function rwEraExtractMonth(raw){
+    var s=String(raw||'');
+    var m=s.match(/年[\s·,，]*([\u4e00-\u9fffA-Za-z0-9零〇一二两三四五六七八九十廿卅]{1,10}月)/);
+    if(!m)return '';
+    var token=m[1],body=token.slice(0,-1);
+    if(body==='正'||body==='冬'||body==='腊')return token;
+    var n=rwCalendarChineseNumber(body); return n&&n>0?rwEraChineseNumber(n)+'月':token;
+}
+function rwEraTimeKey(parsed, raw){
+    if(!parsed||parsed.year==null)return null;
+    var y=Number(parsed.year), isBc=parsed.era==='bc'; if(isBc)y=-y;
+    var monthText=rwEraExtractMonth(raw), month=0;
+    if(monthText){var m=monthText.match(/^([零〇一二两三四五六七八九十廿卅\d]+)月$/);if(m)month=rwCalendarChineseNumber(m[1])||0;else if(monthText==='正月')month=1;else if(monthText==='冬月')month=11;else if(monthText==='腊月')month=12;else if(ACTIVE_STORY_CALENDAR&&ACTIVE_STORY_CALENDAR.config&&Array.isArray(ACTIVE_STORY_CALENDAR.config.months)){var mi=ACTIVE_STORY_CALENDAR.config.months.findIndex(function(x){return x&&x.name===monthText;});if(mi>=0)month=mi+1;}}
+    return y*100+(month||0);
+}
+function rwGetEraDisplayLabel(plugin, rawTime, polity, manualEraId){
+    var records=rwGetEraRecords(plugin); if(!records.length||!rawTime)return '';
+    var raw=String(rawTime), first=raw.split(/\s*(?:至|到|—|–|~|～)\s*/)[0], parsed=parseHistoricalDate(first);
+    if(!parsed||parsed.year==null||parsed.era==='chapter'||parsed.era==='unknown')return '';
+    var year=Number(parsed.year); if(!isFinite(year))return '';
+    var currentKey=rwEraTimeKey(parsed,first); if(currentKey==null)return '';var currentMonthKnown=!!rwEraExtractMonth(first),currentYearSigned=parsed.era==='bc'?-year:year;
+    var candidates=[];
+    records.forEach(function(rec){
+        var st=parseHistoricalDate(String(rec.startYear||'')); if(!st||st.year==null)return;
+        var en=rec.endYear?parseHistoricalDate(String(rec.endYear)):null;
+        var startYear=Number(st.year), endYear=en&&en.year!=null?Number(en.year):Infinity;
+        var lo=rwEraTimeKey(st,rec.startYear), hi=en&&en.year!=null?rwEraTimeKey(en,rec.endYear):Infinity;
+        if(lo==null)return; if(hi!==Infinity&&rwEraExtractMonth(rec.endYear)==='')hi=Math.floor(hi/100)*100+99;
+        var startSigned=st.era==='bc'?-startYear:startYear,endSigned=en&&en.year!=null?(en.era==='bc'?-endYear:endYear):Infinity;
+        if(currentMonthKnown){if(currentKey<Math.min(lo,hi)||currentKey>Math.max(lo,hi))return;}else if(currentYearSigned<Math.min(startSigned,endSigned)||currentYearSigned>Math.max(startSigned,endSigned))return;
+        if(polity&&rec.polity&&String(polity).trim()!==rec.polity.trim())return;
+        candidates.push({record:rec,start:(st.era==='bc'?-startYear:startYear)});
+    });
+    var chosen=manualEraId?candidates.filter(function(x){return x.record.id===manualEraId;})[0]:null;
+    if(!chosen&&candidates.length===1)chosen=candidates[0];
+    if(!chosen)return '';
+    var currentYear=parsed.era==='bc'?-year:year, elapsed=Math.abs(currentYear-chosen.start)+1;
+    var yearLabel=elapsed===1?'元年':rwEraChineseNumber(elapsed)+'年';
+    return chosen.record.name+yearLabel+rwEraExtractMonth(first);
+}
+function rwAppendEraHint(plugin, rawTime, polity, manualEraId){
+    var raw=String(rawTime||''); if(!raw)return raw;
+    var range=raw.match(/^(.+?)\s*(至|到|—|–|~|～)\s*(.+)$/);
+    if(range){var left=rwGetEraDisplayLabel(plugin,range[1],polity,manualEraId),right=rwGetEraDisplayLabel(plugin,range[3],polity,manualEraId);var hint=left&&right?'（'+left+'至'+right+'）':(left?'（'+left+'）':(right?'（'+right+'）':''));return raw+hint;}
+    var label=rwGetEraDisplayLabel(plugin,raw,polity,manualEraId);return label?raw+'（'+label+'）':raw;
+}
+function rwOpenEraManager(view){
+    var plugin=view.plugin,world=rwGetActiveWorldline(plugin);if(!world){new obsidian.Notice('当前没有可用的世界线');return;}
+    var config=rwGetWorldlineCalendarConfig(plugin,world);if(!Array.isArray(config.eraRecords))config.eraRecords=[];
+    var modal=new obsidian.Modal(view.app);modal.modalEl.addClass('rw-calendar-settings-modal');modal.titleEl.setText('年号与纪年管理 · '+(world.name||'当前世界线'));
+    var body=modal.contentEl;body.addClass('rw-calendar-settings-body');
+    body.createEl('p',{text:'年号作为括号内的辅助纪年显示，不改变原始时间、故事历法换算或事件排序。资料保存在当前世界线，供日历、时间线、人物与组织历史等时间信息共用。',cls:'my-char-muted'});
+    var list=body.createDiv({cls:'rw-calendar-era-list'});
+    function field(parent,label,value,placeholder){var wrap=parent.createDiv({cls:'rw-calendar-setting-field'});wrap.createEl('label',{text:label});var input=wrap.createEl('input',{type:'text',cls:'my-char-form-input'});input.value=value||'';input.placeholder=placeholder||'';return input;}
+    function persist(){world.calendarConfig=config;rwSyncActiveStoryCalendar(plugin);return plugin.saveSettings();}
+    function render(){list.empty();if(!config.eraRecords.length)list.createEl('p',{text:'还没有年号记录。可以添加年号，并关联君主、政权和对应时间范围。',cls:'my-char-view-empty'});
+      config.eraRecords.forEach(function(rec,index){var card=list.createDiv({cls:'my-char-faction-card'});var head=card.createDiv();head.createEl('strong',{text:(rec.polity?rec.polity+' · ':'')+(rec.name||'未命名年号')});var rulerBtn=head.createEl('button',{text:(rec.ruler||'未指定年号所有者')+' · '+(rec.startYear||'起始年份未设')+' 至 '+(rec.endYear||'未设结束'),cls:'my-char-btn-ghost my-char-btn-sm'});rulerBtn.addEventListener('click',function(){var ch=(view.chars||[]).find(function(x){return x&&(x.id&&rec.rulerCharacterId?x.id===rec.rulerCharacterId:x.name===rec.ruler);});if(ch)view.showCharDetail(ch);else if(rec.ruler)new obsidian.Notice('人物档案中暂未找到「'+rec.ruler+'」，请检查姓名是否一致。');});if(rec.notes)card.createEl('p',{text:rec.notes,cls:'my-char-muted'});var actions=card.createDiv({cls:'my-char-btn-group'});var edit=actions.createEl('button',{text:'编辑',cls:'my-char-btn-ghost my-char-btn-sm'});edit.addEventListener('click',function(){editRecord(rec,index);});var del=actions.createEl('button',{text:'删除',cls:'my-char-btn-ghost my-char-btn-sm'});del.addEventListener('click',async function(){if(!confirmDestructiveAction('删除年号记录？','只删除年号提示资料，不会删除或修改任何人物、事件、章节及其时间。'))return;config.eraRecords.splice(index,1);try{await persist();render();new obsidian.Notice('年号记录已删除');}catch(e){new obsidian.Notice('保存失败：'+(e.message||e),8000);}});});}
+    function editRecord(old,index){var form=body.createDiv({cls:'rw-calendar-era-editor'});form.createEl('h4',{text:old?'编辑年号':'添加年号'});var name=field(form,'年号名称',old&&old.name,'例如：贞观、永徽、开元（建议使用汉字）');var ruler=field(form,'年号所有者（关联人物档案）',old&&old.ruler,'填写人物档案中的正式姓名');var rulerList=form.createEl('datalist',{attr:{id:'rw-era-rulers-'+Date.now().toString(36)}});(view.chars||[]).forEach(function(ch){if(ch&&ch.name)rulerList.createEl('option',{attr:{value:ch.name}});});ruler.setAttribute('list',rulerList.id);ruler.title='从全局人物档案中选择正式姓名；保存后可从年号记录打开该人物详情。';var polity=field(form,'所属政权',old&&old.polity,'例如：汉');var start=field(form,'起始故事年份（如：627年）',old&&old.startYear,'例如：公元前179年');var end=field(form,'结束故事年份（可留空）',old&&old.endYear,'例如：公元前157年；可留空');var notes=field(form,'备注',old&&old.notes,'改元、复号或其他说明');var row=form.createDiv({cls:'rw-calendar-modal-actions'});var cancel=row.createEl('button',{text:'取消',cls:'my-char-btn-ghost'});cancel.addEventListener('click',function(){form.remove();});var save=row.createEl('button',{text:'保存年号',cls:'mod-cta'});save.addEventListener('click',async function(){if(!name.value.trim()||!start.value.trim()){new obsidian.Notice('请至少填写年号名称和起始公元年份');return;}var rec={id:old&&old.id||('era-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7)),name:name.value.trim(),ruler:ruler.value.trim(),rulerCharacterId:((view.chars||[]).find(function(ch){return ch&&ch.name===ruler.value.trim();})||{}).id||'',polity:polity.value.trim(),startYear:start.value.trim(),endYear:end.value.trim(),notes:notes.value.trim()};if(index==null)config.eraRecords.push(rec);else config.eraRecords[index]=rec;try{await persist();form.remove();render();new obsidian.Notice('年号资料已保存');}catch(e){new obsidian.Notice('保存失败：'+(e.message||e),8000);}});form.scrollIntoView({block:'nearest'});}
+    var add=body.createEl('button',{text:'+ 添加年号',cls:'my-char-view-btn my-char-btn-sm'});add.addEventListener('click',function(){editRecord(null,null);});render();var actions=body.createDiv({cls:'rw-calendar-modal-actions'});var close=actions.createEl('button',{text:'关闭',cls:'my-char-btn-ghost'});close.addEventListener('click',function(){modal.close();});modal.open();
+}
+
 function rwOpenCalendarSettings(view,c,onSaved) {
     var modal=new obsidian.Modal(view.app); modal.modalEl.addClass('rw-calendar-settings-modal'); modal.titleEl.setText('历法设置 · '+(rwGetActiveWorldline(view.plugin).name||'当前世界线'));
     var body=modal.contentEl; body.addClass('rw-calendar-settings-body');
@@ -9156,6 +10031,7 @@ function rwOpenCalendarSettings(view,c,onSaved) {
     var leapMonthDays=field('闰月天数',String(c.leapMonthDays||30));
     var seasonText=field('季节映射（格式：春季:1,2,3;夏季:4,5,6）',(c.seasons||[]).map(function(x){return x.name+':'+(x.months||[]).map(function(n){return Number(n)+1;}).join(',');}).join(';'));
     var specialText=field('特殊纪念日（名称|月份序号|日期；多项用分号分隔）',(c.specialDays||[]).map(function(x){return x.name+'|'+(x.month+1)+'|'+x.day;}).join(';'));
+    var eraManage=body.createEl('button',{text:'年号与纪年管理 · 打开统一管理',cls:'my-char-btn-ghost my-char-btn-sm'});eraManage.addEventListener('click',function(){rwOpenEraManager(view);});
     var preview=body.createDiv({cls:'rw-calendar-config-preview'});
     function drawPreview(){var names=monthNames.value.split(/[、,，]/).map(function(x){return x.trim();}).filter(Boolean),days=monthDays.value.split(/[、,，]/).map(function(x){return parseInt(x.trim(),10)||0;});preview.empty();preview.createEl('strong',{text:'实时预览'});preview.createEl('div',{text:names.map(function(n,i){return n+'（'+(days[i]||'?')+'天）';}).join(' · ')||'请填写月份'});preview.createEl('small',{text:'周制：'+(week.checked?(weekNames.value.split(/[、,，]/).filter(Boolean).length+' 天/周'):'未启用')+'；闰年周期：'+(parseInt(leapEvery.value,10)||0)+'；历法历史版本：'+(c.history||[]).length+' 个'});}
     [monthNames,monthDays,weekNames,leapEvery,week].forEach(function(x){x.addEventListener('input',drawPreview);x.addEventListener('change',drawPreview);});drawPreview();
@@ -9184,7 +10060,7 @@ function rwOpenCalendarSettings(view,c,onSaved) {
 
 function rwCalendarRenderTimelineEventCard(card,x,config){
     var source=x&&x.source||{},mainCol=card.createDiv({cls:'my-char-timeline-event-main'});
-    var dateLabel=String(x.rawTime||'时间未标注');
+    var dateLabel=rwAppendEraHint(this.plugin,String(x.rawTime||'时间未标注'),source.polity||source.organization||'',source.eraId);
     var dateChip=mainCol.createEl('span',{text:dateLabel,cls:'my-char-tag-chip my-char-tag-chip-inline rw-event-set-date'});
     dateChip.style.background='var(--background-modifier-hover)';
     var primary=source.primaryTag||source.tag;
@@ -9238,7 +10114,7 @@ MyView.prototype.renderCalendarTab=function(container){
     if(mode==='week'&&!showWeekView)mode=this._rwCalendarViewMode='month';
     if(mode==='day'&&!showDayView)mode=this._rwCalendarViewMode='month';
     function visibleOnDay(item,ord){return item.start!=null&&item.start<=ord&&(item.end==null?item.start+1:item.end)>ord;}
-    function dateTitle(){if(mode==='allYears')return '全部故事年份';if(mode==='year')return rwCalendarFormatYear(cursor.year,config);if(mode==='month')return rwCalendarFormatYear(cursor.year,config)+' '+(rwCalendarMonthAt(cursor.year,cursor.month,config)||{}).name;if(mode==='week'){var ws=selectedOrdinal-rwCalendarMod(selectedOrdinal+config.epochWeekday-config.weekStart,config.weekDays.length),we=rwCalendarFromOrdinal(ws+config.weekDays.length-1,config);return rwCalendarFormatDate(rwCalendarFromOrdinal(ws,config),config,true)+' — '+rwCalendarFormatDate(we,config,true);}return rwCalendarFormatDate(cursor,config,true);}
+    function dateTitle(){if(mode==='allYears')return '全部故事年份';if(mode==='year')return rwAppendEraHint(self.plugin,rwCalendarFormatYear(cursor.year,config));if(mode==='month')return rwAppendEraHint(self.plugin,rwCalendarFormatYear(cursor.year,config)+' '+(rwCalendarMonthAt(cursor.year,cursor.month,config)||{}).name);if(mode==='week'){var ws=selectedOrdinal-rwCalendarMod(selectedOrdinal+config.epochWeekday-config.weekStart,config.weekDays.length),we=rwCalendarFromOrdinal(ws+config.weekDays.length-1,config);return rwAppendEraHint(self.plugin,rwCalendarFormatDate(rwCalendarFromOrdinal(ws,config),config,true)+' — '+rwCalendarFormatDate(we,config,true));}return rwAppendEraHint(self.plugin,rwCalendarFormatDate(cursor,config,true));}
     function nav(delta){if(mode==='allYears')return;if(mode==='year'){var oldMonth=rwCalendarMonthAt(cursor.year,cursor.month,config),baseMonth=oldMonth&&!oldMonth.isLeapMonth?oldMonth.baseIndex:Math.min(config.months.length-1,Number(config.leapMonthAfter)+1);cursor.year+=delta;cursor.month=rwCalendarResolveBaseMonth(cursor.year,baseMonth,config);}else if(mode==='month'){var idx=cursor.month+delta;while(idx<0){cursor.year--;idx+=rwCalendarYearMonthCount(cursor.year,config);}while(idx>=rwCalendarYearMonthCount(cursor.year,config)){idx-=rwCalendarYearMonthCount(cursor.year,config);cursor.year++;}cursor.month=idx;}else if(mode==='week'){cursor=rwCalendarFromOrdinal(selectedOrdinal+delta*config.weekDays.length,config);}else cursor=rwCalendarFromOrdinal(selectedOrdinal+delta,config);self._rwCalendarCursor=cursor;self.renderCurrentTab(container);}
     var hero=container.createDiv({cls:'rw-calendar-hero'});var titleRow=hero.createDiv({cls:'rw-calendar-title-row'});var title=titleRow.createDiv({cls:'rw-calendar-heading'});title.createEl('div',{text:'STORY CALENDAR',cls:'rw-calendar-eyebrow'});title.createEl('h2',{text:'日历'});title.createEl('p',{text:config.name+' · '+(world&&world.name||'当前世界线')+' · '+config.eraName,cls:'rw-calendar-subtitle'});
     var titleActions=titleRow.createDiv({cls:'rw-calendar-title-actions'});var addBtn=titleActions.createEl('button',{text:'+ 添加内容',cls:'my-char-view-btn my-char-btn-sm'});addBtn.addEventListener('click',function(){rwCalendarOpenEntryModal(self,cursor,null);});var importBtn=titleActions.createEl('button',{text:'导入已有资料',cls:'my-char-btn-ghost my-char-btn-sm'});importBtn.addEventListener('click',function(){rwCalendarOpenImportModal(self,cursor);});var settingsBtn=titleActions.createEl('button',{text:'⚙ 历法设置',cls:'my-char-btn-ghost my-char-btn-sm'});settingsBtn.addEventListener('click',function(){rwOpenCalendarSettings(self,config,function(){self._rwCalendarCursor=null;self.render();});});
@@ -9345,9 +10221,9 @@ MyView.prototype.renderCalendarTab=function(container){
     var rangeBox=container.createEl('details',{cls:'rw-calendar-range-area is-collapsed-precision'});rangeBox.title='右键添加未精确定位的范围内容';rangeBox.addEventListener('contextmenu',function(e){e.preventDefault();e.stopPropagation();rwCalendarOpenEntryModal(self,cursor,null);});var rangeHead=rangeBox.createEl('summary',{cls:'rw-calendar-range-head'});rangeHead.createEl('strong',{text:'其他时间资料'});rangeHead.createEl('span',{text:rangeItems.length+' 项',cls:'my-char-muted'});
     var rangeTools=rangeBox.createDiv({cls:'rw-calendar-range-tools'});var rangeTabs=rangeTools.createDiv({cls:'rw-calendar-range-tabs'});rangeLayerOptions.forEach(function(pair){var tb=rangeTabs.createEl('button',{text:pair[1],cls:rangeLayer===pair[0]?'is-active':''});tb.addEventListener('click',function(){self._rwCalendarRangeLayer=pair[0];self.renderCurrentTab(container);});});var sortSelect=rangeTools.createEl('select',{cls:'my-char-form-input'});[['timeAsc','时间正序'],['timeDesc','时间倒序'],['type','按类型'],['title','按名称']].forEach(function(pair){sortSelect.createEl('option',{text:pair[1],attr:{value:pair[0]}});});sortSelect.value=rangeSort;sortSelect.addEventListener('change',function(){self._rwCalendarRangeSort=sortSelect.value;self.renderCurrentTab(container);});
     if(!rangeItems.length)rangeBox.createEl('div',{text:'当前筛选下没有范围事件',cls:'rw-calendar-empty-inline'});
-    else {function drawRangeChip(parent,item){var chip=parent.createDiv({cls:'rw-calendar-range-chip'+(item.pointType==='death'?' is-death-point':item.pointType==='birth'?' is-birth-point':'')});chip.style.setProperty('--rw-calendar-item-color',calendarItemColor(item));chip.createEl('strong',{text:item.title});chip.createEl('small',{text:(item.rawTime||'时间待确定')+' · '+item.kind+(item.rangeIntent&&!item.end?(item.endRaw?' · 结束时间待识别':' · 持续中/结束未定'):'')});if(item.tags&&item.tags.length){var tagRow=chip.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(tagRow,item);}if(item.subtitle)chip.createEl('small',{text:item.subtitle});renderMentionToggle(chip,item);chip.addEventListener('click',function(ev){if(ev.target.closest('.rw-calendar-mention-box'))return;self._rwCalendarSelectedItem=item;self.renderCurrentTab(container);});rwCalendarBindItemContextMenu(chip,self,item,config);}var rangeList=rangeBox.createDiv({cls:'rw-calendar-range-list'});rangeItems.slice(0,12).forEach(function(item){drawRangeChip(rangeList,item);});if(rangeItems.length>12){var more=rangeBox.createEl('details',{cls:'rw-calendar-range-more'});more.createEl('summary',{text:'展开其余 '+(rangeItems.length-12)+' 项'});var moreList=more.createDiv({cls:'rw-calendar-range-list'});rangeItems.slice(12).forEach(function(item){drawRangeChip(moreList,item);});}}
+    else {function drawRangeChip(parent,item){var chip=parent.createDiv({cls:'rw-calendar-range-chip'+(item.pointType==='death'?' is-death-point':item.pointType==='birth'?' is-birth-point':'')});chip.style.setProperty('--rw-calendar-item-color',calendarItemColor(item));chip.createEl('strong',{text:item.title});chip.createEl('small',{text:rwAppendEraHint(self.plugin,item.rawTime||'时间待确定')+' · '+item.kind+(item.rangeIntent&&!item.end?(item.endRaw?' · 结束时间待识别':' · 持续中/结束未定'):'')});if(item.tags&&item.tags.length){var tagRow=chip.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(tagRow,item);}if(item.subtitle)chip.createEl('small',{text:item.subtitle});renderMentionToggle(chip,item);chip.addEventListener('click',function(ev){if(ev.target.closest('.rw-calendar-mention-box'))return;self._rwCalendarSelectedItem=item;self.renderCurrentTab(container);});rwCalendarBindItemContextMenu(chip,self,item,config);}var rangeList=rangeBox.createDiv({cls:'rw-calendar-range-list'});rangeItems.slice(0,12).forEach(function(item){drawRangeChip(rangeList,item);});if(rangeItems.length>12){var more=rangeBox.createEl('details',{cls:'rw-calendar-range-more'});more.createEl('summary',{text:'展开其余 '+(rangeItems.length-12)+' 项'});var moreList=more.createDiv({cls:'rw-calendar-range-list'});rangeItems.slice(12).forEach(function(item){drawRangeChip(moreList,item);});}}
     var content=container.createDiv({cls:'rw-calendar-content'+(this._rwCalendarShowDuration===false?' is-duration-hidden':'')});content.title='右键可添加一条自定义故事内容';content.addEventListener('contextmenu',function(e){if(e.target.closest('.rw-calendar-event-card,.rw-calendar-day-event,.rw-calendar-range-band'))return;e.preventDefault();e.stopPropagation();rwCalendarOpenEntryModal(self,cursor,null);});var detail=container.createDiv({cls:'rw-calendar-detail'});
-    var chosen=this._rwCalendarSelectedItem; if(chosen){var dh=detail.createDiv({cls:'rw-calendar-detail-head'});dh.createEl('div',{text:chosen.kind,cls:'rw-calendar-eyebrow'});dh.createEl('strong',{text:chosen.title});dh.createEl('span',{text:chosen.rawTime||'时间待确定',cls:'my-char-muted'});if(chosen.tags&&chosen.tags.length){var detailTags=detail.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(detailTags,chosen);}if(chosen.subtitle)detail.createEl('p',{text:chosen.subtitle});var close=dh.createEl('button',{text:'×',cls:'rw-calendar-close'});close.addEventListener('click',function(){self._rwCalendarSelectedItem=null;self.renderCurrentTab(container);});if(chosen.customEntry){var edit=detail.createEl('button',{text:'编辑内容',cls:'my-char-btn-ghost my-char-btn-sm'});edit.addEventListener('click',function(){rwCalendarOpenEntryModal(self,self._rwCalendarCursor,chosen.customEntry);});var del=detail.createEl('button',{text:'删除内容',cls:'my-char-btn-danger my-char-btn-sm'});del.addEventListener('click',function(){if(typeof confirmDestructiveAction==='function'&&!confirmDestructiveAction('删除这条日历内容？','只删除这条自定义日历记录。'))return;rwCalendarDeleteEntry(self,chosen.customEntry);});}if(chosen.open){var open=detail.createEl('button',{text:'打开原始资料 ↗',cls:'my-char-btn-ghost my-char-btn-sm'});open.addEventListener('click',chosen.open);}}
+    var chosen=this._rwCalendarSelectedItem; if(chosen){var dh=detail.createDiv({cls:'rw-calendar-detail-head'});dh.createEl('div',{text:chosen.kind,cls:'rw-calendar-eyebrow'});dh.createEl('strong',{text:chosen.title});dh.createEl('span',{text:rwAppendEraHint(self.plugin,chosen.rawTime||'时间待确定'),cls:'my-char-muted'});if(chosen.tags&&chosen.tags.length){var detailTags=detail.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(detailTags,chosen);}if(chosen.subtitle)detail.createEl('p',{text:chosen.subtitle});var close=dh.createEl('button',{text:'×',cls:'rw-calendar-close'});close.addEventListener('click',function(){self._rwCalendarSelectedItem=null;self.renderCurrentTab(container);});if(chosen.customEntry){var edit=detail.createEl('button',{text:'编辑内容',cls:'my-char-btn-ghost my-char-btn-sm'});edit.addEventListener('click',function(){rwCalendarOpenEntryModal(self,self._rwCalendarCursor,chosen.customEntry);});var del=detail.createEl('button',{text:'删除内容',cls:'my-char-btn-danger my-char-btn-sm'});del.addEventListener('click',function(){if(typeof confirmDestructiveAction==='function'&&!confirmDestructiveAction('删除这条日历内容？','只删除这条自定义日历记录。'))return;rwCalendarDeleteEntry(self,chosen.customEntry);});}if(chosen.open){var open=detail.createEl('button',{text:'打开原始资料 ↗',cls:'my-char-btn-ghost my-char-btn-sm'});open.addEventListener('click',chosen.open);}}
 
     function itemClick(item){if(self._rwCalendarSubView!=='calendar'){self._rwCalendarSubView='calendar';if(item&&item.start!=null){var jumpDate=rwCalendarFromOrdinal(item.start,config);self._rwCalendarCursor={year:jumpDate.year,month:jumpDate.month,day:jumpDate.day};self._rwCalendarViewMode='month';}}self._rwCalendarSelectedItem=item;self.renderCurrentTab(container);}
     function jumpToSource(item){try{if(item&&typeof item.open==='function'){item.open();return;}if(item&&item.source&&item.source.path){var file=self.app.vault.getAbstractFileByPath(item.source.path);if(file){self.app.workspace.getLeaf(true).openFile(file);return;}}itemClick(item);}catch(jumpError){console.warn('[故事分析] 跳转原始资料失败',jumpError);itemClick(item);}}
@@ -9456,7 +10332,7 @@ MyView.prototype.renderCalendarTab=function(container){
         var monthTotal=items.filter(function(x){return x.start!=null&&x.start<endOrd&&(x.end==null?x.start+1:x.end)>startOrd;});
         var allDetails=wrap.createEl('details',{cls:'rw-calendar-month-all-items'});
         allDetails.createEl('summary',{text:'本月全部 '+monthTotal.length+' 项资料'});
-        monthTotal.sort(function(a,b){return (a.start||0)-(b.start||0);}).forEach(function(x){var row=allDetails.createEl('button',{cls:'rw-calendar-month-item-link',text:x.title+' · '+(x.rawTime||'时间待确定')});row.style.setProperty('--rw-calendar-item-color',calendarItemColor(x));row.style.borderLeftColor=calendarItemColor(x);row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});
+        monthTotal.sort(function(a,b){return (a.start||0)-(b.start||0);}).forEach(function(x){var row=allDetails.createEl('button',{cls:'rw-calendar-month-item-link',text:x.title+' · '+rwAppendEraHint(self.plugin,x.rawTime||'时间待确定')});row.style.setProperty('--rw-calendar-item-color',calendarItemColor(x));row.style.borderLeftColor=calendarItemColor(x);row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});
     }
     if(mode==='allYears'){
         var yearSet=Object.create(null),unknownItems=items.filter(function(x){return x.start==null&&x.end==null;});
@@ -9464,12 +10340,12 @@ MyView.prototype.renderCalendarTab=function(container){
         var years=Object.keys(yearSet).map(Number).sort(function(a,b){return a-b;});
         var overview=content.createDiv({cls:'rw-calendar-all-years is-vertical'});
         if(!years.length)overview.createEl('div',{text:'还没有识别到带故事时间的年份。请先为时间线、章节或其他资料填写故事时间。',cls:'rw-calendar-empty-inline'});
-        years.forEach(function(y){var yearItems=items.filter(function(x){var anchor=x.start!=null?x.start:(x.end!=null?x.end-1:null);if(anchor==null)return false;return rwCalendarFromOrdinal(anchor,config).year===y;});var continuingItems=items.filter(function(x){if(x.start==null||x.end==null||x.end<=x.start+1)return false;var firstYear=rwCalendarFromOrdinal(x.start,config).year,lastYear=rwCalendarFromOrdinal(Math.max(x.start,x.end-1),config).year;return y>firstYear&&y<=lastYear;});var card=overview.createDiv({cls:'rw-calendar-year-card'});var head=card.createDiv({cls:'rw-calendar-year-card-head'});var jump=head.createEl('button',{text:rwCalendarFormatYear(y,config),cls:'rw-calendar-year-jump'});jump.addEventListener('click',function(){self._rwCalendarCursor={year:y,month:0,day:1};self._rwCalendarViewMode='year';self._rwCalendarSelectedItem=null;self.renderCurrentTab(container);});head.createEl('span',{text:yearItems.length+' 项'+(continuingItems.length?' · '+continuingItems.length+' 项跨年持续中':''),cls:'my-char-muted'});var monthCounts=Array(rwCalendarYearMonthCount(y,config)).fill(0);for(var mi=0;mi<monthCounts.length;mi++){var ms=rwCalendarToOrdinal(y,mi,1,config),me=ms+rwCalendarMonthLength(y,mi,config);yearItems.forEach(function(x){var left=x.start!=null?x.start:(x.end!=null?x.end-1:null),right=x.end!=null?x.end:(x.rangeIntent?Infinity:(left==null?null:left+1));if(left!=null&&right!=null&&left<me&&right>ms)monthCounts[mi]++;});}var bars=card.createDiv({cls:'rw-calendar-year-density'});monthCounts.forEach(function(n,i){var bar=bars.createEl('span',{cls:n?'has-items':''});bar.title=(rwCalendarMonthAt(y,i,config)||{}).name+'：'+n+'项';bar.style.height=(n?Math.min(26,5+n*4):3)+'px';});var yearList=card.createEl('details',{cls:'rw-calendar-year-items'});yearList.createEl('summary',{text:'查看本年全部 '+yearItems.length+' 项资料'});yearItems.forEach(function(x){var row=yearList.createEl('button',{cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:x.rawTime||'时间待确定'});if(x.tags&&x.tags.length){var yearTags=row.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(yearTags,x);}row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});});
-        if(unknownItems.length){var unknown=content.createEl('details',{cls:'rw-calendar-unknown-years'});unknown.createEl('summary',{text:'待确定时间 · '+unknownItems.length+' 项'});unknownItems.forEach(function(x){var row=unknown.createEl('button',{cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:x.rawTime||'时间待确定'});row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});}
+        years.forEach(function(y){var yearItems=items.filter(function(x){var anchor=x.start!=null?x.start:(x.end!=null?x.end-1:null);if(anchor==null)return false;return rwCalendarFromOrdinal(anchor,config).year===y;});var continuingItems=items.filter(function(x){if(x.start==null||x.end==null||x.end<=x.start+1)return false;var firstYear=rwCalendarFromOrdinal(x.start,config).year,lastYear=rwCalendarFromOrdinal(Math.max(x.start,x.end-1),config).year;return y>firstYear&&y<=lastYear;});var card=overview.createDiv({cls:'rw-calendar-year-card'});var head=card.createDiv({cls:'rw-calendar-year-card-head'});var jump=head.createEl('button',{text:rwAppendEraHint(self.plugin,rwCalendarFormatYear(y,config)),cls:'rw-calendar-year-jump'});jump.addEventListener('click',function(){self._rwCalendarCursor={year:y,month:0,day:1};self._rwCalendarViewMode='year';self._rwCalendarSelectedItem=null;self.renderCurrentTab(container);});head.createEl('span',{text:yearItems.length+' 项'+(continuingItems.length?' · '+continuingItems.length+' 项跨年持续中':''),cls:'my-char-muted'});var monthCounts=Array(rwCalendarYearMonthCount(y,config)).fill(0);for(var mi=0;mi<monthCounts.length;mi++){var ms=rwCalendarToOrdinal(y,mi,1,config),me=ms+rwCalendarMonthLength(y,mi,config);yearItems.forEach(function(x){var left=x.start!=null?x.start:(x.end!=null?x.end-1:null),right=x.end!=null?x.end:(x.rangeIntent?Infinity:(left==null?null:left+1));if(left!=null&&right!=null&&left<me&&right>ms)monthCounts[mi]++;});}var bars=card.createDiv({cls:'rw-calendar-year-density'});monthCounts.forEach(function(n,i){var bar=bars.createEl('span',{cls:n?'has-items':''});bar.title=(rwCalendarMonthAt(y,i,config)||{}).name+'：'+n+'项';bar.style.height=(n?Math.min(26,5+n*4):3)+'px';});var yearList=card.createEl('details',{cls:'rw-calendar-year-items'});yearList.createEl('summary',{text:'查看本年全部 '+yearItems.length+' 项资料'});yearItems.forEach(function(x){var row=yearList.createEl('button',{cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:rwAppendEraHint(self.plugin,x.rawTime||'时间待确定')});if(x.tags&&x.tags.length){var yearTags=row.createDiv({cls:'rw-calendar-tag-row'});renderItemTags(yearTags,x);}row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});});
+        if(unknownItems.length){var unknown=content.createEl('details',{cls:'rw-calendar-unknown-years'});unknown.createEl('summary',{text:'待确定时间 · '+unknownItems.length+' 项'});unknownItems.forEach(function(x){var row=unknown.createEl('button',{cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:rwAppendEraHint(self.plugin,x.rawTime||'时间待确定')});row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});}
     }
     else if(mode==='year'){
         var yearRangeItems=items.filter(function(x){return x.start!=null&&x.end!=null&&x.end>x.start+1&&x.start<rwCalendarToOrdinal(cursor.year+1,0,1,config)&&x.end>rwCalendarToOrdinal(cursor.year,0,1,config);});
-        if(yearRangeItems.length && this._rwCalendarShowDuration!==false){var spanPanel=content.createDiv({cls:'rw-calendar-year-span-panel'});spanPanel.createEl('strong',{text:'持续事件 · 时间跨度'});var scale=spanPanel.createDiv({cls:'rw-calendar-year-span-scale'});scale.style.gridTemplateColumns='repeat('+rwCalendarYearMonthCount(cursor.year,config)+',minmax(0,1fr))';for(var sm=0;sm<rwCalendarYearMonthCount(cursor.year,config);sm++)scale.createEl('span',{text:(rwCalendarMonthAt(cursor.year,sm,config)||{}).name});var tracks=spanPanel.createDiv({cls:'rw-calendar-year-span-tracks'});tracks.style.gridTemplateColumns='repeat('+rwCalendarYearMonthCount(cursor.year,config)+',minmax(0,1fr))';yearRangeItems.forEach(function(x,xi){var from=rwCalendarFromOrdinal(Math.max(x.start,rwCalendarToOrdinal(cursor.year,0,1,config)),config),to=rwCalendarFromOrdinal(Math.min(x.end-1,rwCalendarToOrdinal(cursor.year+1,0,1,config)-1),config);var track=tracks.createEl('button',{cls:'rw-calendar-year-span-track'});track.style.gridColumn=(from.month+1)+' / '+(to.month+2);track.style.gridRow=String(xi+1);track.style.setProperty('--rw-calendar-item-color',calendarItemColor(x));track.textContent=(x.start<rwCalendarToOrdinal(cursor.year,0,1,config)?'‹ ':'')+x.title+(x.end>rwCalendarToOrdinal(cursor.year+1,0,1,config)?' ›':'');track.title=x.title+' · '+x.rawTime+' · 持续 '+(x.end-x.start)+' 个故事日';track.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(track,self,x,config);});tracks.style.gridTemplateRows='repeat('+yearRangeItems.length+',minmax(22px,auto))';}
+        if(yearRangeItems.length && this._rwCalendarShowDuration!==false){var spanPanel=content.createDiv({cls:'rw-calendar-year-span-panel'});spanPanel.createEl('strong',{text:'持续事件 · 时间跨度'});var scale=spanPanel.createDiv({cls:'rw-calendar-year-span-scale'});scale.style.gridTemplateColumns='repeat('+rwCalendarYearMonthCount(cursor.year,config)+',minmax(0,1fr))';for(var sm=0;sm<rwCalendarYearMonthCount(cursor.year,config);sm++)scale.createEl('span',{text:(rwCalendarMonthAt(cursor.year,sm,config)||{}).name});var tracks=spanPanel.createDiv({cls:'rw-calendar-year-span-tracks'});tracks.style.gridTemplateColumns='repeat('+rwCalendarYearMonthCount(cursor.year,config)+',minmax(0,1fr))';yearRangeItems.forEach(function(x,xi){var from=rwCalendarFromOrdinal(Math.max(x.start,rwCalendarToOrdinal(cursor.year,0,1,config)),config),to=rwCalendarFromOrdinal(Math.min(x.end-1,rwCalendarToOrdinal(cursor.year+1,0,1,config)-1),config);var track=tracks.createEl('button',{cls:'rw-calendar-year-span-track'});track.style.gridColumn=(from.month+1)+' / '+(to.month+2);track.style.gridRow=String(xi+1);track.style.setProperty('--rw-calendar-item-color',calendarItemColor(x));track.textContent=(x.start<rwCalendarToOrdinal(cursor.year,0,1,config)?'‹ ':'')+x.title+(x.end>rwCalendarToOrdinal(cursor.year+1,0,1,config)?' ›':'');track.title=x.title+' · '+rwAppendEraHint(self.plugin,x.rawTime)+' · 持续 '+(x.end-x.start)+' 个故事日';track.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(track,self,x,config);});tracks.style.gridTemplateRows='repeat('+yearRangeItems.length+',minmax(22px,auto))';}
         var yearGrid=content.createDiv({cls:'rw-calendar-year-overview'});
         for(var ym=0;ym<rwCalendarYearMonthCount(cursor.year,config);ym++){
             var ms=rwCalendarToOrdinal(cursor.year,ym,1,config),me=ms+rwCalendarMonthLength(cursor.year,ym,config);
@@ -9481,7 +10357,7 @@ MyView.prototype.renderCalendarTab=function(container){
             var monthMeta=monthCard.createDiv({cls:'rw-calendar-year-month-meta'});
             monthMeta.setText(monthStarts.length+' 项新事件'+(monthContinues.length?' · '+monthContinues.length+' 项持续中':''));
             var monthDots=monthCard.createDiv({cls:'rw-calendar-year-month-dots'});
-            monthStarts.slice(0,18).forEach(function(x){var dot=monthDots.createEl('button',{cls:'rw-calendar-dot'+(x.pointType==='death'?' rw-calendar-life-point is-death-point':x.pointType==='birth'?' rw-calendar-life-point is-birth-point':x.pointType==='firstAppear'?' rw-calendar-life-point is-first-appear-point':''),'attr':{'aria-label':x.title}});dot.style.backgroundColor=calendarItemColor(x);dot.title=x.title+' · '+(x.rawTime||'时间未标注');dot.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();itemClick(x);});rwCalendarBindItemContextMenu(dot,self,x,config);});
+            monthStarts.slice(0,18).forEach(function(x){var dot=monthDots.createEl('button',{cls:'rw-calendar-dot'+(x.pointType==='death'?' rw-calendar-life-point is-death-point':x.pointType==='birth'?' rw-calendar-life-point is-birth-point':x.pointType==='firstAppear'?' rw-calendar-life-point is-first-appear-point':''),'attr':{'aria-label':x.title}});dot.style.backgroundColor=calendarItemColor(x);dot.title=x.title+' · '+rwAppendEraHint(self.plugin,x.rawTime||'时间未标注');dot.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();itemClick(x);});rwCalendarBindItemContextMenu(dot,self,x,config);});
             if(monthStarts.length>18){var more=monthDots.createEl('button',{cls:'rw-calendar-dot-more',text:'+'+(monthStarts.length-18)});more.title='打开本月全部 '+monthStarts.length+' 项资料';more.addEventListener('click',function(month){return function(ev){ev.preventDefault();ev.stopPropagation();self._rwCalendarCursor={year:cursor.year,month:month,day:1};self._rwCalendarViewMode='month';self.renderCurrentTab(container);};}(ym));}
             if(monthContinues.length){var contDots=monthCard.createDiv({cls:'rw-calendar-year-month-cont-dots'});monthContinues.slice(0,10).forEach(function(x){var dot=contDots.createEl('button',{cls:'rw-calendar-dot is-continuing'});dot.style.backgroundColor=calendarItemColor(x);dot.title=x.title+' · 从此前延续';dot.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();itemClick(x);});rwCalendarBindItemContextMenu(dot,self,x,config);});if(monthContinues.length>10)contDots.createEl('span',{text:'+'+(monthContinues.length-10)});}
             if(monthContinues.length){var cont=monthCard.createDiv({cls:'rw-calendar-year-continuing'});cont.setText('← '+monthContinues.length+' 项从此前延续');cont.title=monthContinues.map(function(x){return x.title;}).join('、');}
@@ -9489,7 +10365,7 @@ MyView.prototype.renderCalendarTab=function(container){
         var yearUnknown=items.filter(function(x){return x.start==null&&x.end==null;});
         if(yearUnknown.length){
             var unknown=content.createEl('details',{cls:'rw-calendar-unknown-years'});unknown.createEl('summary',{text:'待确定时间 · '+yearUnknown.length+' 项'});
-            yearUnknown.slice(0,30).forEach(function(x){var row=unknown.createDiv({cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:x.rawTime||'时间待确定'});row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});
+            yearUnknown.slice(0,30).forEach(function(x){var row=unknown.createDiv({cls:'rw-calendar-year-item'});row.createEl('span',{text:x.title});row.createEl('small',{text:rwAppendEraHint(self.plugin,x.rawTime||'时间待确定')});row.addEventListener('click',function(){itemClick(x);});rwCalendarBindItemContextMenu(row,self,x,config);});
         }
     }
     else if(mode==='month'){renderMonth(content,cursor.year,cursor.month,false);}
@@ -9925,7 +10801,7 @@ MyView.prototype.renderCalendarTab=function(container){
         var activeWorldlineForBar = rwGetActiveWorldline(this.plugin);
         bar.createEl('span', { text: '🌐 ' + (activeWorldlineForBar ? activeWorldlineForBar.name : '当前世界线') + ' · ⏱️ 故事进度：', cls: 'my-char-time-label' });
         var valueSpan = bar.createEl('span', {
-            text: currentTimeStr || '（未设置 — 在下方选择或输入）',
+            text: rwAppendEraHint(this.plugin,currentTimeStr || '') || '（未设置 — 在下方选择或输入）',
             cls: 'my-char-time-value' + (currentTimeStr ? ' is-set' : '')
         });
         var select = bar.createEl('select', { cls: 'my-char-select' });
@@ -10036,7 +10912,7 @@ MyView.prototype.renderCalendarTab=function(container){
     var timeDisplay = searchBar.createEl('div');
     timeDisplay.className = 'my-char-time-row';
     timeDisplay.createEl('span', { text: '⏱️ 当前时间点：', cls: 'my-char-time-label' });
-    var timeValue = timeDisplay.createEl('span', { text: currentTimeStr || '（未设置）' });
+    var timeValue = timeDisplay.createEl('span', { text: rwAppendEraHint(this.plugin,currentTimeStr || '') || '（未设置）' });
     timeValue.className = 'my-char-time-value' + (currentTimeStr ? ' is-set' : '');
     var setTimeBtn = timeDisplay.createEl('button', { text: '⚙️ 设置' });
     setTimeBtn.className = 'my-char-btn-ghost my-char-btn-xs';
@@ -10351,6 +11227,7 @@ MyView.prototype.renderCalendarTab=function(container){
         headerBar.className = 'my-char-faction-header';
 
         headerBar.createEl('h3', { text: '阵营管理' });
+        var eraEntry=headerBar.createEl('button',{text:'年号与纪年',cls:'my-char-btn-ghost my-char-btn-sm'});eraEntry.title='管理当前世界线的年号；与故事日历入口共用同一数据';eraEntry.addEventListener('click',function(){rwOpenEraManager(self);});
 
         var btnGroup = headerBar.createEl('div');
         btnGroup.className = 'my-char-btn-group';
@@ -10880,7 +11757,7 @@ MyView.prototype.renderCalendarTab=function(container){
                     var timeText = '';
                     if (rel.startTime) timeText += '📅 始于 ' + rel.startTime;
                     if (rel.endTime) timeText += (timeText ? ' · ' : '') + '⌛ 止于 ' + rel.endTime;
-                    timeRange.textContent = timeText;
+                    timeRange.textContent = rwAppendEraHint(self.plugin,timeText);
                 }
 
                 var relHistory = getRelationHistory(self.plugin, rel.charA, rel.charB);
@@ -12358,7 +13235,12 @@ function rwApplyChapterStoryTimes(view) {
     if (!view || !Array.isArray(view.timeline)) return;
     view.timeline.forEach(function(evt) {
         evt.chapterStoryTime = '';
-        // 显式填写的故事时间优先；否则从章节库按章节序号解析。
+        evt.chapterStoryTimeRange = '';
+        evt.chapterStoryTimeStart = '';
+        evt.chapterStoryTimeEnd = '';
+        evt.chapterStoryTimeStartOrdinal = null;
+        evt.chapterStoryTimeEndOrdinal = null;
+        // 显式填写的故事时间优先；否则从章节库读取完整章节时间区间。
         if (String(evt.storyYear || '').trim()) return;
         var linked = rwGetEventLinkedChapters(view.plugin.settings, evt);
         if (!linked.length) {
@@ -12366,10 +13248,19 @@ function rwApplyChapterStoryTimes(view) {
             var legacyChapter = rwResolveChapterRecord(view.plugin.settings, refs);
             if (legacyChapter) linked = [legacyChapter];
         }
-        // 多章节事件只有在所有关联章节具有相同故事时间时，才能安全折算为单一事件时间。
-        // 时间不同则保留为空，避免错误地把跨章节事件归到其中某一章。
-        var times = linked.map(function(ch) { return rwGetChapterDefaultStoryTime(ch.storyTime || ''); });
-        if (times.length && times.every(function(t) { return !!t && t === times[0]; })) evt.chapterStoryTime = times[0];
+        if (!linked.length) return;
+        var infos = linked.map(function(ch) { return rwGetChapterStoryTimeInfo(ch.storyTime || ''); });
+        var signatures = infos.map(function(info) { return [info.display, info.startOrdinal, info.endOrdinal].join('|'); });
+        if (!signatures.length || !signatures[0] || !signatures.every(function(x) { return x === signatures[0]; })) return;
+        var info = infos[0];
+        if (info.ambiguous) return;
+        if (info.isRange) {
+            evt.chapterStoryTimeRange = info.display;
+            evt.chapterStoryTimeStart = info.start;
+            evt.chapterStoryTimeEnd = info.end;
+            evt.chapterStoryTimeStartOrdinal = info.startOrdinal;
+            evt.chapterStoryTimeEndOrdinal = info.endOrdinal;
+        } else if (info.segments.length) evt.chapterStoryTime = info.start;
     });
 }
 
@@ -12381,7 +13272,7 @@ function renderChapterLibraryManager(view, container) {
     if (!Array.isArray(library.chapters)) library.chapters = [];
     var top = container.createEl('div', { cls: 'rw-chapter-manager' });
     top.createEl('h3', { text: '章节库与故事时间', cls: 'my-char-section-title' });
-    top.createEl('p', { text: '扫描小说正文目录建立只读索引。每章可设置一个或多个故事时间段（多个时间段用分号分隔）；单一连续范围会以结束月份作为默认时间，多段章节不会被强行绑定到某一个时间，具体事件请在事件编辑中填写对应故事内时间。章节时间会参与人物完整历史履历排序；不会改写正文，也不会覆盖时间线事件中明确填写的独立时间。', cls: 'my-char-muted' });
+    top.createEl('p', { text: '扫描小说正文目录建立只读索引。每章可设置一个或多个故事时间段（多个时间段用分号分隔）。章节跨度会作为完整时间区间同步给人物生命周期、章节情况、时间线与故事日历等模块；只有明确的单点时间才作为单点使用。章节时间不会改写正文，也不会覆盖时间线事件中明确填写的独立时间。', cls: 'my-char-muted' });
     var chapterModeBar = top.createEl('div', { cls: 'my-char-lifecycle-toolbar rw-chapter-modebar' });
     var chapterSettingsPanel = top.createEl('section', { cls: 'rw-chapter-settings-panel' });
     var chapterPreviewPanel = top.createEl('section', { cls: 'rw-chapter-preview-panel' });
@@ -12457,11 +13348,27 @@ function renderChapterLibraryManager(view, container) {
             var openBtn=row.createEl('button',{text:'打开正文',cls:'my-char-btn-ghost my-char-btn-xs'});
             openBtn.addEventListener('click',function(){openChapter(ch);});
         });
+        // 章节时间轴必须按故事时间的真实先后排序，不能把作者输入/章节编号顺序
+        // 当作时间顺序。区间按起始时间定位；自定义历法优先使用日历绝对序号。
         var timed=[];
-        chapters.forEach(function(ch){rwSplitChapterStoryTimes(ch.storyTime||'').forEach(function(segment,index){var parsed=parseHistoricalDate(rwGetChapterDefaultStoryTime(segment));timed.push({chapter:ch,segment:segment,index:index,sort:parsed&&parsed.sortValue!=null?parsed.sortValue:null});});});
-        timed.sort(function(a,b){if(a.sort!=null&&b.sort!=null&&a.sort!==b.sort)return a.sort-b.sort;if(a.sort!=null&&b.sort==null)return -1;if(b.sort!=null&&a.sort==null)return 1;return chapterSort(a.chapter,b.chapter)||a.index-b.index;});
+        chapters.forEach(function(ch){rwSplitChapterStoryTimes(ch.storyTime||'').forEach(function(segment,index){
+            var info=rwGetChapterStoryTimeInfo(segment);
+            var part=info&&info.segments&&info.segments.length?info.segments[0]:null;
+            var startText=part?(part.start||part.raw):segment;
+            // 直接调用全局时间引擎；其历法配置来自当前工作世界线。
+            var sort=rwGetGlobalStoryTimeValue(startText);
+            timed.push({chapter:ch,segment:segment,index:index,sort:sort,startText:startText});
+        });});
+        timed.sort(function(a,b){
+            if(a.sort!=null&&b.sort!=null&&a.sort!==b.sort)return a.sort-b.sort;
+            if(a.sort!=null&&b.sort==null)return -1;
+            if(b.sort!=null&&a.sort==null)return 1;
+            // 同一时间点或无法解析的时间不伪造先后关系；保留稳定原序，
+            // 不以章节名称或章节编号制造虚假的时间先后。
+            return 0;
+        });
         if(!timed.length) previewBody.createEl('p',{text:'设置章节时间段后，这里会按各个时间段分别展示；同一章节可以出现多次。',cls:'my-char-view-empty'});
-        timed.forEach(function(entry){var item=previewBody.createEl('div',{cls:'rw-chapter-time-preview-item'});item.createEl('time',{text:entry.segment});var btn=item.createEl('button',{text:entry.chapter.name+(rwSplitChapterStoryTimes(entry.chapter.storyTime).length>1?' · 第'+(entry.index+1)+'段':''),cls:'rw-text-link'});btn.addEventListener('click',function(){openChapter(entry.chapter);});});
+        timed.forEach(function(entry){var item=previewBody.createEl('div',{cls:'rw-chapter-time-preview-item'});item.createEl('time',{text:rwAppendEraHint(self.plugin,entry.segment)});var btn=item.createEl('button',{text:entry.chapter.name+(rwSplitChapterStoryTimes(entry.chapter.storyTime).length>1?' · 第'+(entry.index+1)+'段':''),cls:'rw-text-link'});btn.addEventListener('click',function(){openChapter(entry.chapter);});});
     }
     scanBtn.addEventListener('click',async function(){
         library.folder=folderInput.value.trim().replace(/^\/+|\/+$/g,'');
@@ -12737,13 +13644,9 @@ MyView.prototype.renderTimeline = function (container) {
         });
     }
 
-    // Timeline Markdown heading order is the author's canonical chronology.
-    // Do not globally sort events by chapter index or optional storyYear here.
-    // The renderer below groups by the original H2 (year) and H3 (scene/month)
-    // headings and preserves the order of records within each group.
-    filteredTimeline.sort(function(a, b) {
-        return Number(a && a._lineIndex || 0) - Number(b && b._lineIndex || 0);
-    });
+    // 所有事件先转换为当前世界线历法的绝对日序，再按真实时间先后排列。
+    // Markdown 行号只用于同一时间点或无法解析时间时保持稳定，不再代表时间先后。
+    filteredTimeline = getSortedTimelineEvents(filteredTimeline);
 
     if (filteredTimeline.length === 0) {
         var emptyMsg = '暂无时间线事件';
@@ -12770,59 +13673,24 @@ MyView.prototype.renderTimeline = function (container) {
             if (!eventSetGroups[setName]) eventSetGroups[setName] = [];
             eventSetGroups[setName].push(evt);
         });
-        var eventSetOrder = Array.isArray(self.plugin.settings.timelineEventSetOrder)
-            ? self.plugin.settings.timelineEventSetOrder.slice() : [];
-        var eventSetSortMode = self.plugin.settings.timelineEventSetSortMode || 'time';
         function firstTime(name) {
-            var values = eventSetGroups[name].map(function(e) {
-                return getTimeSortValue(e.storyYear || e.year || e.month);
-            }).filter(function(v) { return v != null; });
+            var values = eventSetGroups[name].map(function(e) { return eventSortValue(e); }).filter(function(v) { return v != null; });
             return values.length ? Math.min.apply(Math, values) : null;
         }
-        var autoEventSetNames = Object.keys(eventSetGroups).sort(function(a, b) {
+        var eventSetNames = Object.keys(eventSetGroups).sort(function(a, b) {
             if (a === '未归入事件集') return 1;
             if (b === '未归入事件集') return -1;
             var av = firstTime(a), bv = firstTime(b);
             if (av != null && bv != null && av !== bv) return av - bv;
             if (av != null && bv == null) return -1;
             if (bv != null && av == null) return 1;
-            return a.localeCompare(b, 'zh-CN');
+            return 0;
         });
-        // Keep the saved manual order, append newly-created event sets in chronological order.
-        eventSetOrder = eventSetOrder.filter(function(name, index, arr) {
-            return Object.prototype.hasOwnProperty.call(eventSetGroups, name) && arr.indexOf(name) === index;
-        });
-        autoEventSetNames.forEach(function(name) {
-            if (eventSetOrder.indexOf(name) < 0) eventSetOrder.push(name);
-        });
-        if (eventSetSortMode === 'manual') {
-            self.plugin.settings.timelineEventSetOrder = eventSetOrder;
-        }
+        // 旧版手动顺序不再参与呈现；事件集位置由其最早子事件的故事时间决定。
+        self.plugin.settings.timelineEventSetSortMode = 'time';
+        self.plugin.settings.timelineEventSetOrder = eventSetNames.slice();
         var setSortBar = container.createEl('div', { cls: 'rw-event-set-sortbar' });
-        setSortBar.createEl('span', { text: '事件集顺序', cls: 'my-char-filter-label' });
-        var timeSortBtn = setSortBar.createEl('button', {
-            text: '按最早时间',
-            cls: 'my-char-btn-ghost my-char-btn-sm' + (eventSetSortMode === 'time' ? ' is-active' : '')
-        });
-        timeSortBtn.addEventListener('click', function() {
-            self.plugin.settings.timelineEventSetSortMode = 'time';
-            self.plugin.saveSettings();
-            self.renderTimeline(container);
-        });
-        var manualSortBtn = setSortBar.createEl('button', {
-            text: '手动排序',
-            cls: 'my-char-btn-ghost my-char-btn-sm' + (eventSetSortMode === 'manual' ? ' is-active' : '')
-        });
-        manualSortBtn.addEventListener('click', function() {
-            self.plugin.settings.timelineEventSetSortMode = 'manual';
-            self.plugin.settings.timelineEventSetOrder = eventSetOrder.slice();
-            self.plugin.saveSettings();
-            self.renderTimeline(container);
-        });
-        if (eventSetSortMode === 'manual') {
-            setSortBar.createEl('span', { text: '使用上下箭头调整事件集位置', cls: 'my-char-muted' });
-        }
-        var eventSetNames = eventSetSortMode === 'manual' ? eventSetOrder.slice() : autoEventSetNames.slice();
+        setSortBar.createEl('span', { text: '事件集按最早事件时间排列', cls: 'my-char-filter-label' });
         if (!self._expandedTimelineEventSets) self._expandedTimelineEventSets = Object.create(null);
         var expandAllBtn = setSortBar.createEl('button', { text: '全部展开', cls: 'my-char-btn-ghost my-char-btn-sm' });
         expandAllBtn.addEventListener('click', function() {
@@ -12836,7 +13704,7 @@ MyView.prototype.renderTimeline = function (container) {
         });
         eventSetNames.forEach(function(setName) {
             var events = eventSetGroups[setName].slice().sort(function(a,b) {
-                var av = getTimeSortValue(a.storyYear || a.year || a.month), bv = getTimeSortValue(b.storyYear || b.year || b.month);
+                var av = eventSortValue(a), bv = eventSortValue(b);
                 if (av != null && bv != null && av !== bv) return av - bv;
                 if (av != null && bv == null) return -1; if (bv != null && av == null) return 1;
                 return Number(a._lineIndex || 0) - Number(b._lineIndex || 0);
@@ -12854,31 +13722,6 @@ MyView.prototype.renderTimeline = function (container) {
                 self._expandedTimelineEventSets[setName] = !self._expandedTimelineEventSets[setName];
                 self.renderTimeline(container);
             });
-            if (eventSetSortMode === 'manual' && setName !== '未归入事件集') {
-                var orderIndex = eventSetNames.indexOf(setName);
-                var moveUp = groupHead.createEl('button', { text: '↑', cls: 'my-char-btn-ghost my-char-btn-xs rw-event-set-move', attr: { title: '上移事件集', 'aria-label': '上移事件集' } });
-                moveUp.disabled = orderIndex <= 0;
-                moveUp.addEventListener('click', function(ev) {
-                    ev.stopPropagation();
-                    if (orderIndex <= 0) return;
-                    var next = eventSetNames.slice();
-                    var swap = next[orderIndex - 1]; next[orderIndex - 1] = next[orderIndex]; next[orderIndex] = swap;
-                    self.plugin.settings.timelineEventSetOrder = next;
-                    self.plugin.saveSettings();
-                    self.renderTimeline(container);
-                });
-                var moveDown = groupHead.createEl('button', { text: '↓', cls: 'my-char-btn-ghost my-char-btn-xs rw-event-set-move', attr: { title: '下移事件集', 'aria-label': '下移事件集' } });
-                moveDown.disabled = orderIndex >= eventSetNames.length - 1;
-                moveDown.addEventListener('click', function(ev) {
-                    ev.stopPropagation();
-                    if (orderIndex >= eventSetNames.length - 1) return;
-                    var next = eventSetNames.slice();
-                    var swap = next[orderIndex + 1]; next[orderIndex + 1] = next[orderIndex]; next[orderIndex] = swap;
-                    self.plugin.settings.timelineEventSetOrder = next;
-                    self.plugin.saveSettings();
-                    self.renderTimeline(container);
-                });
-            }
             var eventList = groupCard.createEl('div', { cls: 'rw-event-set-list' });
             if (!isExpanded) eventList.addClass('is-collapsed');
             events.forEach(function(evt, eventIndex) {
@@ -12916,10 +13759,8 @@ MyView.prototype.renderTimeline = function (container) {
         return;
     }
 
-    // Preserve the original Markdown hierarchy: H2 = primary time heading,
-    // H3 = its scene/month heading. The author's heading order is authoritative;
-    // month names are not re-sorted as calendar months (e.g. narrative order may
-    // intentionally be 十月、十一月、四月、五月).
+    // 保留 Markdown 的 H2/H3 分组结构，但分组和组内事件的显示先后
+    // 已由全局历法绝对日序决定；作者在文件中的行位置不再覆盖真实时间。
     var yearGroups = {};
     var years = [];
     for (var i = 0; i < filteredTimeline.length; i++) {
@@ -12955,7 +13796,7 @@ MyView.prototype.renderTimeline = function (container) {
 
         var yearHeader = yearNode.createEl('div', { cls: 'my-char-timeline-year-header' + (yearExpanded ? ' is-expanded' : '') });
         yearHeader.createEl('span', { text: yearExpanded ? '▼' : '▶', cls: 'my-char-timeline-toggle' });
-        yearHeader.createEl('span', { text: year, cls: 'my-char-timeline-year-title' });
+        yearHeader.createEl('span', { text: rwAppendEraHint(self.plugin,String(year).replace(/年+$/,'')+'年'), cls: 'my-char-timeline-year-title' });
         yearHeader.createEl('span', { text: records.length + ' 条', cls: 'my-char-timeline-count' });
         if (records[0] && records[0].volume) {
             yearHeader.createEl('span', { text: records[0].volume, cls: 'my-char-timeline-volume' });
@@ -13173,8 +14014,123 @@ function getCharacterOrganizationsAtProgress(view, characterName, progressText) 
     return { names: names, records: records, currentRecords: current };
 }
 
+function rwGetCharacterHistoryOrdinal(entry) {
+    entry = entry || {};
+    var known = (typeof entry.chronologyOrdinal === 'number' && isFinite(entry.chronologyOrdinal)) ? entry.chronologyOrdinal : null;
+    if (known != null) return known;
+    var raw = entry.time || entry.sortTime || entry.timeLabel || '';
+    var ordinal = raw ? rwGetGlobalStoryTimeValue(raw) : null;
+    if (ordinal == null && raw && typeof ACTIVE_STORY_CALENDAR !== 'undefined' && ACTIVE_STORY_CALENDAR && ACTIVE_STORY_CALENDAR.config) {
+        var parsed = rwCalendarParseDate(String(raw), ACTIVE_STORY_CALENDAR.config);
+        if (parsed && parsed.start != null) ordinal = Number(parsed.start);
+    }
+    return ordinal;
+}
+
+function rwGetCharacterHistoryYearLabel(entry) {
+    entry = entry || {};
+    var raw = String(entry.time || entry.timeLabel || entry.sortTime || '');
+    return rwGetCharacterHistoryOrdinal(entry) != null ? rwGetLifecycleCalendarYearLabel(raw) : '时间未标注';
+}
+
+function rwGetCharacterHistoryDuration(entry) {
+    entry = entry || {};
+    var range = entry.timeRange || (entry.timeInfo && entry.timeInfo.rangeInfo) || {};
+    var duration = Number(range.durationDays != null ? range.durationDays : entry.durationDays);
+    if (isFinite(duration) && duration >= 0) return duration;
+    var start = (typeof range.startOrdinal === 'number' && isFinite(range.startOrdinal)) ? range.startOrdinal : null;
+    var end = (typeof range.endOrdinal === 'number' && isFinite(range.endOrdinal)) ? range.endOrdinal : null;
+    if (start == null && typeof entry.chronologyOrdinal === 'number' && isFinite(entry.chronologyOrdinal)) start = entry.chronologyOrdinal;
+    if (end == null && typeof entry.endOrdinal === 'number' && isFinite(entry.endOrdinal)) end = entry.endOrdinal;
+    return start != null && end != null ? Math.max(0, end - start) : null;
+}
+
+function rwSortCharacterHistoryEntries(entries) {
+    return (entries || []).map(function(entry, index) {
+        return {
+            entry: entry,
+            ordinal: rwGetCharacterHistoryOrdinal(entry),
+            duration: rwGetCharacterHistoryDuration(entry),
+            index: index
+        };
+    }).sort(function(a, b) {
+        // 先按开始时间；没有明确时间的记录始终置底。
+        if (a.ordinal != null && b.ordinal != null && a.ordinal !== b.ordinal) return a.ordinal - b.ordinal;
+        if (a.ordinal != null && b.ordinal == null) return -1;
+        if (b.ordinal != null && a.ordinal == null) return 1;
+        // 同一开始时间下，明确持续时间较短的记录优先；未知持续时间不打乱原始顺序。
+        if (a.ordinal != null && b.ordinal != null && a.ordinal === b.ordinal && a.duration != null && b.duration != null && a.duration !== b.duration) return a.duration - b.duration;
+        return a.index - b.index;
+    }).map(function(item) { return item.entry; });
+}
+
+function rwGroupCharacterHistoryEntries(entries) {
+    var groups = Object.create(null), groupSort = Object.create(null), groupOrder = Object.create(null);
+    (entries || []).forEach(function(entry, index) {
+        var year = rwGetCharacterHistoryYearLabel(entry);
+        var ordinal = rwGetCharacterHistoryOrdinal(entry);
+        if (!groups[year]) { groups[year] = []; groupSort[year] = ordinal; groupOrder[year] = index; }
+        else if (ordinal != null && (groupSort[year] == null || ordinal < groupSort[year])) groupSort[year] = ordinal;
+        groups[year].push(entry);
+    });
+    return Object.keys(groups).sort(function(a, b) {
+        if (a === '时间未标注' && b !== '时间未标注') return 1;
+        if (b === '时间未标注' && a !== '时间未标注') return -1;
+        var av = groupSort[a], bv = groupSort[b];
+        if (av != null && bv != null && av !== bv) return av - bv;
+        if (av != null) return -1;
+        if (bv != null) return 1;
+        return groupOrder[a] - groupOrder[b];
+    }).map(function(year) {
+        return { year: year, entries: rwSortCharacterHistoryEntries(groups[year]) };
+    });
+}
+
+function rwCollectCharacterHistoryEntries(view, char, options) {
+    options = options || {};
+    var name = String(char && char.name || '未命名人物');
+    var progress = String(options.progress || view.plugin.settings.currentTimePoint || '').trim();
+    var entries = [];
+    var life = getCharLifecycle(view, char);
+    if (life.birth) entries.push({time:life.birth,sortTime:life.birth,type:'生命节点',title:'出生',detail:'',chapter:null});
+    if (life.firstAppear) entries.push({time:life.firstAppear,sortTime:life.firstAppear,type:'生命节点',title:'首次出场',detail:life.firstAppearChapterLabel?'来源章节：'+life.firstAppearChapterLabel:'',chapter:life.firstAppearChapter});
+    if (life.death) entries.push({time:life.death,sortTime:life.death,type:'生命节点',title:'死亡',detail:'',chapter:null});
+
+    getCharacterOrganizationsAtProgress(view,name,progress).records.forEach(function(m){
+        var state=classifyOrgMembershipAtProgress(m,progress,view.orgMemberships);
+        var label={current:'当前有效',history:'历史',future:'待生效',unknown:'待确认'}[state]||state;
+        entries.push({time:m.startTime,sortTime:m.startTime,type:'阵营 / 组织变动',title:m.organization+(m.position?' · '+m.position:''),detail:m.type+' · '+label+(m.endTime?' · 至 '+m.endTime:'')+(m.reason?' · '+m.reason:''),event:m.linkedEvent});
+    });
+    (view.relations||[]).filter(function(r){return r.charA===name||r.charB===name;}).forEach(function(r){
+        var other=r.charA===name?r.charB:r.charA;
+        entries.push({time:r.startTime,sortTime:r.startTime,type:'人物关系建立',title:(r.type||'关系')+' · '+other,detail:(r.desc||'')+(r.endTime?' · 结束：'+r.endTime:''),event:''});
+    });
+    (view.plugin._intimacyHistory||[]).filter(function(h){return h.charA===name||h.charB===name;}).forEach(function(h){
+        var other=h.charA===name?h.charB:h.charA;
+        entries.push({time:h.eventYear||h.storyTime||h.time||'',sortTime:h.eventYear||h.storyTime||h.time||'',type:'关系变化',title:other+' · '+(h.changeReason||h.recordKind||'关系记录'),detail:(h.oldValue!==undefined||h.newValue!==undefined?String(h.oldValue==null?'—':h.oldValue)+' → '+String(h.newValue==null?'—':h.newValue):'')+(h.note?' · '+h.note:''),event:h.eventId||''});
+    });
+    rwGetChapterAppearanceEntries(view.plugin.settings,name,progress,!!options.applyCurrentTimeFilter).forEach(function(entry){
+        entries.push({time:entry.time||entry.timeLabel,timeLabel:entry.timeLabel,sortTime:entry.sortTime||entry.time,chronologyOrdinal:entry.startOrdinal,type:entry.type,title:entry.title,detail:entry.detail,chapter:entry.chapter,chapters:entry.chapter?[entry.chapter]:[],timeInfo:entry.timeInfo,timeRange:entry.timeInfo&&entry.timeInfo.isRange?entry.timeInfo.rangeInfo:null});
+    });
+    (view.timeline||[]).forEach(function(e){
+        var raw=[e.event,e.title,e.content,e.description,e.people,e.characters,e.character].join(' ');
+        if(raw.indexOf(name)<0)return;
+        var linked=rwGetEventLinkedChapters(view.plugin.settings,e);
+        var chapter=linked[0]||rwResolveChapterForEvent(view,e);
+        var linkedTimes=linked.map(function(c){return rwGetChapterDefaultStoryTime(c.storyTime||'');});
+        var commonTime=linkedTimes.length&&linkedTimes.every(function(t){return !!t&&t===linkedTimes[0];})?linkedTimes[0]:'';
+        var storyTime=rwGetTimelineEventStoryTime(e)||commonTime||(chapter?rwGetChapterDefaultStoryTime(chapter.storyTime||''):'');
+        if(!storyTime&&e.year&&!parseChapterHeading(String(e.year)))storyTime=String(e.year);
+        if(storyTime&&e.month&&e.month!=='未标注'&&String(storyTime).indexOf(String(e.month))<0)storyTime+=' '+String(e.month);
+        var chapterNames=linked.map(function(c){return c.name;});
+        entries.push({time:storyTime,sortTime:storyTime,chronologyOrdinal:storyTime?rwGetGlobalStoryTimeValue(storyTime):null,type:'重要事件',title:e.event||e.title||e.name||'时间线事件',detail:[e.tag,e.plotLine,e.plotBeat].filter(Boolean).join(' · ')+(chapterNames.length?' · 关联章节：'+chapterNames.join('、'):''),event:e.eventId||'',chapter:chapter,chapters:linked});
+    });
+    return {life:life,entries:entries};
+}
+
 function renderCharacterHistoryOverview(view, container) {
     var self = view;
+    if (self.plugin && typeof rwSyncActiveStoryCalendar === 'function') rwSyncActiveStoryCalendar(self.plugin);
     var settings = self.plugin.settings;
     var progress = String(settings.currentTimePoint || '').trim();
     if (!settings.chapterLibrary) settings.chapterLibrary = { folder: '', chapters: [] };
@@ -13214,21 +14170,51 @@ function renderCharacterHistoryOverview(view, container) {
         var chars=(self.chars||[]).slice();
         chars.forEach(function(char){
             var name=String(char.name||'未命名人物');
-            var entries=[];
-            var life=getCharLifecycle(self,char);
-            if(life.birth)entries.push({time:life.birth,type:'生命节点',title:'出生',detail:'',chapter:null});
-            if(life.firstAppear)entries.push({time:life.firstAppear,type:'生命节点',title:'首次出场',detail:life.firstAppearChapterLabel ? '来源章节：' + life.firstAppearChapterLabel : '',chapter:life.firstAppearChapter});
-            if(life.death)entries.push({time:life.death,type:'生命节点',title:'死亡',detail:'',chapter:null});
-            getCharacterOrganizationsAtProgress(self,name,progress).records.forEach(function(m){var state=classifyOrgMembershipAtProgress(m,progress,self.orgMemberships);var label={current:'当前有效',history:'历史',future:'待生效',unknown:'待确认'}[state]||state;entries.push({time:m.startTime,type:'阵营 / 组织变动',title:m.organization+(m.position?' · '+m.position:''),detail:m.type+' · '+label+(m.endTime?' · 至 '+m.endTime:'')+(m.reason?' · '+m.reason:''),event:m.linkedEvent});});
-            (self.relations||[]).filter(function(r){return r.charA===name||r.charB===name;}).forEach(function(r){var other=r.charA===name?r.charB:r.charA;entries.push({time:r.startTime,type:'人物关系建立',title:(r.type||'关系')+' · '+other,detail:(r.desc||'')+(r.endTime?' · 结束：'+r.endTime:''),event:''});});
-            (self.plugin._intimacyHistory||[]).filter(function(h){return h.charA===name||h.charB===name;}).forEach(function(h){var other=h.charA===name?h.charB:h.charA;var pair=h.recordKind==='relation_type'||h.recordKind==='relation_pair';entries.push({time:h.eventYear||h.recordDate||h.timestamp,type:pair?'关系变化':'关系变化',title:other+' · '+(h.changeReason||h.recordKind||'关系记录'),detail:(h.oldValue!==undefined||h.newValue!==undefined?String(h.oldValue==null?'—':h.oldValue)+' → '+String(h.newValue==null?'—':h.newValue):'')+(h.note?' · '+h.note:''),event:h.eventId||''});});
-            rwGetChapterAppearanceEntries(self.plugin.settings, name, progress, false).forEach(function (entry) {
-                entries.push({ time: entry.time, timeLabel: entry.timeLabel, type: entry.type, title: entry.title, detail: entry.detail, chapter: entry.chapter, sortValue: entry.sortValue });
-            });
-            (self.timeline||[]).forEach(function(e){var raw=[e.event,e.title,e.content,e.description,e.people,e.characters,e.character].join(' ');if(raw.indexOf(name)<0)return;var linked=rwGetEventLinkedChapters(self.plugin.settings,e);var ch=linked[0]||resolveChapterForEvent(e);var rawYear=String(e.year||'');var linkedTimes=linked.map(function(c){return rwGetChapterDefaultStoryTime(c.storyTime||'');});var commonTime=linkedTimes.length&&linkedTimes.every(function(t){return !!t&&t===linkedTimes[0];})?linkedTimes[0]:'';var storyTime=(e.storyYear||'')||commonTime||(!linked.length?((parseChapterHeading(rawYear)&&ch&&rwGetChapterDefaultStoryTime(ch.storyTime))?rwGetChapterDefaultStoryTime(ch.storyTime):rawYear)||(ch&&rwGetChapterDefaultStoryTime(ch.storyTime))||'': '')||e.date||e.time||'';var chapterNames=linked.map(function(c){return c.name;});entries.push({time:storyTime,type:'重要事件',title:e.event||e.title||e.name||'时间线事件',detail:[e.tag,e.plotLine,e.plotBeat].filter(Boolean).join(' · ')+(chapterNames.length?' · 关联章节：'+chapterNames.join('、'):''),event:e.eventId||'',chapter:ch,chapters:linked});});
+            var collected=rwCollectCharacterHistoryEntries(self,char,{progress:progress,applyCurrentTimeFilter:false});
+            var life=collected.life;
+            var entries=collected.entries;
             // 事件多章节关联全部保留；只有单一或同时间章节才回填统一故事时间。
-            entries.forEach(function(en){if(!en.chapter){var match=(self.timeline||[]).filter(function(e){return en.event&&(e.eventId===en.event);})[0];if(match){en.chapters=rwGetEventLinkedChapters(self.plugin.settings,match);en.chapter=en.chapters[0]||resolveChapterForEvent(match);}}if(en.chapter&&!en.time&&(!en.chapters||en.chapters.length<=1))en.time=rwGetChapterDefaultStoryTime(en.chapter.storyTime||'');en.age=rwAgeAtTime(life.birth,en.time);});
-            entries.sort(function(a,b){var av=parseHistoricalDate(a.time),bv=parseHistoricalDate(b.time);if(av&&bv&&av.sortValue!=null&&bv.sortValue!=null&&av.sortValue!==bv.sortValue)return av.sortValue-bv.sortValue;if(av&&av.sortValue!=null&&(!bv||bv.sortValue==null))return -1;if(bv&&bv.sortValue!=null&&(!av||av.sortValue==null))return 1;return String(a.time||'').localeCompare(String(b.time||''),'zh-CN');});
+            entries.forEach(function(en,index){
+                if(!en.chapter){var match=(self.timeline||[]).filter(function(e){return en.event&&(e.eventId===en.event);})[0];if(match){en.chapters=rwGetEventLinkedChapters(self.plugin.settings,match);en.chapter=en.chapters[0]||resolveChapterForEvent(match);}}
+                if(en.chapter&&!en.time&&(!en.chapters||en.chapters.length<=1))en.time=rwGetChapterDefaultStoryTime(en.chapter.storyTime||'');
+                en.age=rwAgeAtTime(life.birth,en.time);
+                // 完整历史履历只认当前世界线故事历法产生的绝对日序。
+                // 旧字段 sortValue/eventSortValue 可能来自旧纪年算法，不能与新历法坐标混排。
+                // 章节出场优先使用章节库 storyTime；未知时间统一置后。
+                // 关键：履历条目中的 sortValue / eventSortValue 可能是旧版数值序号，
+                // 不能再把它当作年份文本交给历法解析器。排序始终从 MD/章节库中的
+                // 原始故事时间文本读取（例如「前177年」「公元前177年」「前167年六月」）。
+                en._historyOrdinal=rwGetCharacterHistoryOrdinal(en);
+                en._historyOriginalIndex=index;
+            });
+            // 同一人物、同一故事时间、同一事件标题只保留一条；多章节来源合并到同一条记录。
+            // 不同时间发生的同名事件仍分别保留。
+            var dedupedEntries=[], historySeen=Object.create(null);
+            entries.forEach(function(en){
+                var normalize=function(v){return String(v==null?'':v).toLowerCase().replace(/[\s\u3000]+/g,'').replace(/[，,。．.!！?？:：;；、·「」『』【】（）()\[\]{}]/g,'');};
+                var rawTime=String(en.time||en.timeLabel||'').trim();
+                var key=normalize(rawTime)+'|'+normalize(en.title);
+                if(!rawTime || !en.title || !key || !historySeen[key]){
+                    if(key)historySeen[key]=en;
+                    if(en.chapter){en.chapters=en.chapters||[en.chapter];}
+                    dedupedEntries.push(en);
+                    return;
+                }
+                var existing=historySeen[key];
+                var merged=(existing.chapters|| (existing.chapter?[existing.chapter]:[])).concat(en.chapters|| (en.chapter?[en.chapter]:[]));
+                var chapterSeen=Object.create(null);
+                existing.chapters=merged.filter(function(ch){var k=String(ch&& (ch.path||ch.name)||'');if(!k||chapterSeen[k])return false;chapterSeen[k]=true;return true;});
+                if(!existing.chapter&&en.chapter)existing.chapter=en.chapter;
+                if(!existing.detail&&en.detail)existing.detail=en.detail;
+            });
+            entries=dedupedEntries;
+            entries.sort(function(a,b){
+                var av=a._historyOrdinal,bv=b._historyOrdinal;
+                if(av!=null&&bv!=null&&av!==bv)return av-bv;
+                if(av!=null&&bv==null)return -1;
+                if(bv!=null&&av==null)return 1;
+                return a._historyOriginalIndex-b._historyOriginalIndex;
+            });
             entries=entries.filter(function(e){return (type==='全部类型'||e.type===type)&&(!timeQuery||String(e.time||'').toLowerCase().indexOf(timeQuery)>=0)&&(!query||(name.toLowerCase().indexOf(query)>=0||String(e.title+' '+e.detail+' '+(e.chapter&&e.chapter.name||'')).toLowerCase().indexOf(query)>=0));});
             if(!entries.length && (type!=='全部类型'||timeQuery||query))return;
             var org=getCharacterOrganizationsAtProgress(self,name,progress);
@@ -13240,15 +14226,12 @@ function renderCharacterHistoryOverview(view, container) {
             var meta=card.createEl('div',{cls:'rw-character-history-meta'});meta.createEl('strong',{text:'当前阵营 / 组织：'});meta.createEl('span',{text:org.names.length?org.names.join('、'):'暂无可确认的当前归属'});
             var detail=card.createEl('div');detail.style.display=collapsedPeople[name]?'none':'';
             if(!entries.length){detail.createEl('p',{text:'暂无匹配的历史记录',cls:'my-char-muted'});return;}
-            var groups={};entries.forEach(function(en){var parsed=parseHistoricalDate(en.time);var year=parsed&&parsed.sortValue!=null?(parsed.display.match(/(公元前\s*\d+年|前\s*\d+年|\d+年|[\u4e00-\u9fa5]+元年|[\u4e00-\u9fa5]+\d+年)/)||[null,parsed.display])[1]:(en.time?'时间待确认':'时间未标注');var monthMatch=String(en.time||'').match(/(正月|冬月|腊月|\d{1,2}月|[一二三四五六七八九十冬腊]+月)/);var month=monthMatch?monthMatch[1]:'月份未标注';if(!groups[year])groups[year]={};if(!groups[year][month])groups[year][month]=[];groups[year][month].push(en);});
-            var keys=Object.keys(groups).sort(function(a,b){var pa=parseHistoricalDate(a),pb=parseHistoricalDate(b);if(pa&&pb&&pa.sortValue!=null&&pb.sortValue!=null)return pa.sortValue-pb.sortValue;return a.localeCompare(b,'zh-CN');});
+            var historyGroups=rwGroupCharacterHistoryEntries(entries);
             // 每个年份只建立一条连续竖向时间轴，避免按月份拆成多段后节点线条断裂。
             // 年份仍可折叠；月份信息保留在每个节点的时间标签中。
-            keys.forEach(function(year){
-                var yearMonths=groups[year];
-                var yearEntries=[];
-                Object.keys(yearMonths).forEach(function(month){yearEntries=yearEntries.concat(yearMonths[month]);});
-                yearEntries.sort(function(a,b){var av=parseHistoricalDate(a.time),bv=parseHistoricalDate(b.time);if(av&&bv&&av.sortValue!=null&&bv.sortValue!=null)return av.sortValue-bv.sortValue;return String(a.time||'').localeCompare(String(b.time||''),'zh-CN');});
+            historyGroups.forEach(function(group){
+                var year=group.year;
+                var yearEntries=group.entries;
                 var det=detail.createEl('details',{cls:'rw-history-year'});
                 det.open=!collapsedYears[name+'|'+year];
                 det.addEventListener('toggle',function(){collapsedYears[name+'|'+year]=!det.open;});
@@ -13256,7 +14239,7 @@ function renderCharacterHistoryOverview(view, container) {
                 var timeline=det.createEl('div',{cls:'rw-character-history-timeline rw-character-history-timeline--continuous'});
                 yearEntries.forEach(function(entry){
                     var row=timeline.createEl('div',{cls:'rw-character-history-entry'});
-                    row.createEl('time',{text:(entry.time||entry.timeLabel||'时间待补')+(entry.age!==null&&entry.age!==undefined?' · '+entry.age+'岁':'')});
+                    row.createEl('time',{text:rwAppendEraHint(self.plugin,entry.time||entry.timeLabel||'时间待补',entry.polity,entry.eraId)+(entry.age!==null&&entry.age!==undefined?' · '+entry.age+'岁':'')});
                     var body=row.createEl('div',{cls:'rw-character-history-entry-card'});
                     body.createEl('strong',{text:entry.type+' · '+entry.title});
                     if(entry.detail)body.createEl('p',{text:entry.detail,cls:'my-char-muted'});
@@ -13275,6 +14258,7 @@ function renderCharacterHistoryOverview(view, container) {
 
 function renderCharacterLifeCinema(view, container) {
     var self = view;
+    if (self.plugin && typeof rwSyncActiveStoryCalendar === 'function') rwSyncActiveStoryCalendar(self.plugin);
     container.addClass('rw-life-cinema');
     var chars = (self.chars || []).slice();
     var filter = container.createEl('input', { cls: 'rw-life-cinema-filter', attr: { type: 'search', placeholder: '搜索人物……' } });
@@ -13286,71 +14270,93 @@ function renderCharacterLifeCinema(view, container) {
         shown.forEach(function(char) {
             var life = getCharLifecycle(self, char);
             var name = String(char.name || '未命名人物');
+            // 每个人物独立建立纯享观看卡片；后续年份时间轴统一挂载在该卡片内。
+            var card = stage.createEl('section', { cls: 'rw-life-cinema-card' });
+            var head = card.createEl('div', { cls: 'rw-life-cinema-head' });
+            head.createEl('strong', { text: name });
+            head.createEl('span', {
+                text: [
+                    life.birth && ('生 ' + life.birth),
+                    life.firstAppear && ('出 ' + (life.firstAppearDisplay || life.firstAppear)),
+                    life.death && ('卒 ' + life.death)
+                ].filter(Boolean).join(' · ') || '生命时间未填写',
+                cls: 'my-char-muted'
+            });
             var asOfText = String(self.plugin.settings.currentTimePoint || '').trim();
-            var asOf = asOfText ? parseHistoricalDate(asOfText) : null;
-            function visibleAtCurrentTime(value) {
-                if (!value || !asOf || asOf.sortValue == null) return !!value;
-                var parsed = parseHistoricalDate(value);
-                return !parsed || parsed.sortValue == null || parsed.sortValue <= asOf.sortValue;
+            var asOfOrdinal = asOfText ? rwGetGlobalStoryTimeValue(asOfText) : null;
+            function visibleAtCurrentTime(value, knownOrdinal) {
+                if (!value || asOfOrdinal == null) return !!value;
+                var ordinal = (typeof knownOrdinal==='number'&&isFinite(knownOrdinal)) ? knownOrdinal : rwGetGlobalStoryTimeValue(value);
+                return ordinal == null || ordinal <= asOfOrdinal;
             }
-            var events = [];
-            if (life.birth && visibleAtCurrentTime(life.birth)) events.push({ time: life.birth, title: '出生' });
-            if (life.firstAppear && visibleAtCurrentTime(life.firstAppear)) events.push({ time: life.firstAppear, title: '首次出场' + (life.firstAppearChapterLabel ? ' · ' + life.firstAppearChapterLabel : '') });
-            // 与完整历史履历共用同一组章节出场记录。无故事时间章节不再静默消失；
-            // 多时间段章节明确标注时间待确认，且当前时间过滤采用保守策略防止未来剧透。
-            rwGetChapterAppearanceEntries(self.plugin.settings, name, asOfText, true).forEach(function (entry) {
-                events.push({ time: entry.time || entry.timeLabel, sortTime: entry.time, title: entry.title, detail: entry.detail, chapter: entry.chapter, chapterAppearance: true });
+            var collected = rwCollectCharacterHistoryEntries(self, char, {progress:asOfText, applyCurrentTimeFilter:true});
+            var events = collected.entries.filter(function(entry) {
+                return entry.type === '生命节点' || entry.type === '章节出场' || entry.type === '重要事件';
+            }).filter(function(entry) {
+                return visibleAtCurrentTime(entry.time || entry.timeLabel, entry.chronologyOrdinal);
+            }).map(function(entry) {
+                return {
+                    time: entry.time || entry.timeLabel,
+                    timeLabel: entry.timeLabel,
+                    sortTime: entry.sortTime || entry.time,
+                    chronologyOrdinal: rwGetCharacterHistoryOrdinal(entry),
+                    title: entry.title,
+                    detail: entry.detail,
+                    chapter: entry.chapter,
+                    chapters: entry.chapters,
+                    timeRange: entry.timeRange || (entry.timeInfo && entry.timeInfo.isRange ? entry.timeInfo.rangeInfo : null),
+                    event: entry.event,
+                    polity: entry.polity,
+                    eraId: entry.eraId
+                };
             });
-            (self.timeline || []).forEach(function(e) {
-                var raw = [e.event,e.title,e.content,e.description,e.people,e.characters,e.character].join(' ');
-                if (raw.indexOf(name) < 0) return;
-                var linked = rwGetEventLinkedChapters(self.plugin.settings, e);
-                var chapter = linked[0] || rwResolveChapterForEvent(self, e);
-                var linkedTimes = linked.map(function(c) { return rwGetChapterDefaultStoryTime(c.storyTime || ''); });
-                var sameTime = linkedTimes.length && linkedTimes.every(function(t) { return !!t && t === linkedTimes[0]; }) ? linkedTimes[0] : '';
-                var time = e.storyYear || sameTime || (!linked.length ? e.year || (chapter && rwGetChapterDefaultStoryTime(chapter.storyTime || '')) || '' : '') || e.date || e.time || '';
-                if (!time && linked.length === 1) time = linked[0].storyTime || '';
-                if (time && visibleAtCurrentTime(time)) events.push({ time: time, title: e.event || e.title || e.name || '重要事件' });
-            });
-            if (life.death && visibleAtCurrentTime(life.death)) events.push({ time: life.death, title: '死亡' });
-            // 公元前使用负数纪年：前300年(-300)早于前200年(-200)，
-            // 再早于公元1年(+1)。无法识别的年号不参与字符串倒序，保持原始采集顺序。
-            // 同一时间点也稳定保留人物生平/时间线中的原始顺序。
-            events.sort(function(a,b) {
-                var pa=parseHistoricalDate(a.sortTime !== undefined ? a.sortTime : a.time), pb=parseHistoricalDate(b.sortTime !== undefined ? b.sortTime : b.time);
-                var av=pa && Number.isFinite(pa.sortValue) ? pa.sortValue : null;
-                var bv=pb && Number.isFinite(pb.sortValue) ? pb.sortValue : null;
-                if (av !== null && bv !== null && av !== bv) return av-bv;
-                if (av !== null && bv === null) return -1;
-                if (bv !== null && av === null) return 1;
-                return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN');
-            });
-            // 合并完全相同年份与标题的重复节点，保留不同事件。
-            var card = stage.createEl('section', { cls: 'rw-life-cinema-person' });
-            var head = card.createEl('header', { cls: 'rw-life-cinema-person-head' });
-            head.createEl('h3', { text: name });
-            var birthVisible = life.birth && visibleAtCurrentTime(life.birth);
-            var deathVisible = life.death && visibleAtCurrentTime(life.death);
-            var span = birthVisible && deathVisible && life.lifespan !== null && life.lifespan !== undefined ? life.birth + ' — ' + life.death + ' · 享年约 ' + life.lifespan + ' 岁' : (birthVisible ? '生于 ' + life.birth : '');
-            if (span) head.createEl('span', { text: span });
-            var timeline = card.createEl('div', { cls: 'rw-life-cinema-events' });
-            var seen = {};
+            // 纯享观看与完整履历共用同一套时间解析及排序规则。
+            events = rwSortCharacterHistoryEntries(events);
+            // 与完整履历保持一致：同一人物、同一故事时间、同一标题只保留一条记录。
+            var cinemaDeduped = [], cinemaSeen = Object.create(null);
             events.forEach(function(ev) {
-                var key = String(ev.time) + '|' + ev.title;
-                if (seen[key]) return; seen[key] = true;
-                var row = timeline.createEl('div', { cls: 'rw-life-cinema-event' });
-                var age = rwAgeLabel(life.birth, ev.sortTime !== undefined ? ev.sortTime : ev.time);
-                row.createEl('time', { text: ev.time });
-                row.createEl('strong', { text: ev.title });
-                if (age) row.createEl('span', { text: age, cls: 'rw-life-cinema-age' });
-                if (ev.detail) row.createEl('p', { text: ev.detail, cls: 'my-char-muted' });
-                if (ev.chapter && ev.chapter.path) {
-                    var chapterBtn = row.createEl('button', { text: '打开章节 ↗', cls: 'my-char-btn-ghost my-char-btn-xs' });
-                    chapterBtn.addEventListener('click', function() {
-                        var chapterFile = self.app.vault.getAbstractFileByPath(ev.chapter.path);
-                        if (chapterFile) self.app.workspace.getLeaf(false).openFile(chapterFile);
-                    });
+                var normalize = function(v) { return String(v == null ? '' : v).toLowerCase().replace(/[\s\u3000]+/g, '').replace(/[，,。．.!！?？:：;；、·「」『』【】（）()\[\]{}]/g, ''); };
+                var rawTime = String(ev.time || '').trim();
+                var key = normalize(rawTime) + '|' + normalize(ev.title);
+                if (!rawTime || !ev.title || !key || !cinemaSeen[key]) {
+                    if (key) cinemaSeen[key] = ev;
+                    cinemaDeduped.push(ev);
+                    return;
                 }
+                var existing = cinemaSeen[key];
+                var merged = (existing.chapters || (existing.chapter ? [existing.chapter] : [])).concat(ev.chapters || (ev.chapter ? [ev.chapter] : []));
+                var chapterSeen = Object.create(null);
+                existing.chapters = merged.filter(function(ch) { var k = String(ch && (ch.path || ch.name) || ''); if (!k || chapterSeen[k]) return false; chapterSeen[k] = true; return true; });
+                if (!existing.chapter && ev.chapter) existing.chapter = ev.chapter;
+                if (!existing.detail && ev.detail) existing.detail = ev.detail;
+            });
+            events = rwSortCharacterHistoryEntries(cinemaDeduped);
+
+            var timeline = card.createEl('div', { cls: 'rw-life-cinema-events' });
+            var cinemaGroups = rwGroupCharacterHistoryEntries(events);
+            var collapsedCinemaYears = self._lifeCinemaCollapsedYears || (self._lifeCinemaCollapsedYears = {});
+            cinemaGroups.forEach(function(group) {
+                var yearDetails = timeline.createEl('details', { cls: 'rw-history-year rw-life-cinema-year' });
+                yearDetails.open = !collapsedCinemaYears[name + '|' + group.year];
+                yearDetails.addEventListener('toggle', function() { collapsedCinemaYears[name + '|' + group.year] = !yearDetails.open; });
+                yearDetails.createEl('summary', { text: group.year + ' · ' + group.entries.length + ' 条记录' });
+                var yearTimeline = yearDetails.createEl('div', { cls: 'rw-life-cinema-year-events' });
+                group.entries.forEach(function(ev) {
+                    var row = yearTimeline.createEl('div', { cls: 'rw-life-cinema-event' });
+                    var age = ev.timeRange ? '' : rwAgeLabel(life.birth, ev.sortTime !== undefined ? ev.sortTime : ev.time);
+                    row.createEl('time', { text: rwAppendEraHint(self.plugin, ev.timeLabel || ev.time || '时间待补', ev.polity, ev.eraId) });
+                    row.createEl('strong', { text: ev.title });
+                    if (age) row.createEl('span', { text: age, cls: 'rw-life-cinema-age' });
+                    if (ev.detail) row.createEl('p', { text: ev.detail, cls: 'my-char-muted' });
+                    (ev.chapters && ev.chapters.length ? ev.chapters : (ev.chapter ? [ev.chapter] : [])).forEach(function(chapter) {
+                        if (!chapter || !chapter.path) return;
+                        var chapterBtn = row.createEl('button', { text: '打开章节：' + chapter.name + ' ↗', cls: 'my-char-btn-ghost my-char-btn-xs' });
+                        chapterBtn.addEventListener('click', function() {
+                            var chapterFile = self.app.vault.getAbstractFileByPath(chapter.path);
+                            if (chapterFile) self.app.workspace.getLeaf(false).openFile(chapterFile);
+                        });
+                    });
+                });
             });
             if (!events.length) timeline.createEl('div', { text: '暂无可展示的年份', cls: 'my-char-muted' });
         });
@@ -13363,13 +14369,14 @@ function renderCharacterLifeCinema(view, container) {
     // 人物生命周期视图：按当前工作世界线读取动态字段，并按当前时间点过滤未来节点。
     MyView.prototype.renderLifecycle = function (container) {
         var self = this;
+        if (self.plugin && typeof rwSyncActiveStoryCalendar === 'function') rwSyncActiveStoryCalendar(self.plugin);
         rwEnsureChapterMentionIndexFresh(this);
         container.empty();
         container.classList.add('my-char-scroll-section');
 
         container.createEl('h3', { text: '⏳ 人物生命周期', cls: 'my-char-section-title' });
         container.createEl('p', {
-            text: '支持公元前/公元时间排序。出生、首次出场、死亡字段可在设置中配置。时间格式示例：公元前280年、前100年、280年、公元100年',
+            text: '完整历史履历与纯享观看均按当前世界线历法换算的绝对日序排列；精确到日的记录优先于仅有年月的记录，同日按原始采集顺序稳定排列。年号仅作为辅助提示，不参与日期计算。',
             cls: 'my-char-muted'
         }).style.margin = '0 0 8px';
         var activeLifeWorldline = rwGetActiveWorldline(this.plugin);
@@ -13529,9 +14536,9 @@ function renderCharacterLifeCinema(view, container) {
                 }
 
                 var labels = row.createEl('div', { cls: 'my-char-lifecycle-labels' });
-                if (lc.birth) labels.createEl('div', { text: '🟢 ' + lc.birth });
-                if (lc.firstAppear) labels.createEl('div', { text: '🔵 ' + (lc.firstAppearDisplay || lc.firstAppear) });
-                if (lc.death) labels.createEl('div', { text: '🔴 ' + lc.death });
+                if (lc.birth) labels.createEl('div', { text: '🟢 ' + rwAppendEraHint(self.plugin,lc.birth) });
+                if (lc.firstAppear) labels.createEl('div', { text: '🔵 ' + rwAppendEraHint(self.plugin,(lc.firstAppearDisplay || lc.firstAppear)) });
+                if (lc.death) labels.createEl('div', { text: '🔴 ' + rwAppendEraHint(self.plugin,lc.death) });
                 if (!lc.birth && !lc.firstAppear && !lc.death) labels.createEl('div', { text: '—' });
             })(items[ii]);
         }
@@ -13616,9 +14623,10 @@ function renderCharacterLifeCinema(view, container) {
         var plotRows = Object.keys(plotMap).map(function (name) { return { name: name, events: plotMap[name] }; }).sort(function (a, b) { return b.events.length - a.events.length; });
         var eventSetRows = Object.keys(eventSetMap).map(function (name) { return { name: name, events: eventSetMap[name] }; }).sort(function (a, b) {
             if (a.name === '未归入事件集') return 1; if (b.name === '未归入事件集') return -1;
-            var at = String(a.events[0] && (a.events[0].storyYear || a.events[0].year || a.events[0].date || a.events[0].time) || '');
-            var bt = String(b.events[0] && (b.events[0].storyYear || b.events[0].year || b.events[0].date || b.events[0].time) || '');
-            return at.localeCompare(bt, 'zh-CN', { numeric: true }) || a.name.localeCompare(b.name, 'zh-CN');
+            function earliest(rows){var values=rows.map(function(evt){return eventSortValue(evt);}).filter(function(v){return v!=null;});return values.length?Math.min.apply(Math,values):null;}
+            var av=earliest(a.events),bv=earliest(b.events);
+            if(av!=null&&bv!=null)return av-bv;
+            if(av!=null)return -1;if(bv!=null)return 1;return 0;
         });
         var linkedCount = events.length - unlinked.length;
         var overview = hero.createEl('div', { cls: 'rw-structure-overview' });
@@ -13645,7 +14653,7 @@ function renderCharacterLifeCinema(view, container) {
             for (var i = from; i < to; i++) {
                 var evt = matched[i];
                 var row = list.createEl('button', { cls: 'rw-structure-event', attr: { type: 'button' } });
-                var time = row.createEl('span', { text: eventTime(evt), cls: 'rw-structure-time' });
+                var time = row.createEl('span', { text: rwAppendEraHint(self.plugin,eventTime(evt)), cls: 'rw-structure-time' });
                 var body = row.createEl('span', { cls: 'rw-structure-event-body' });
                 body.createEl('span', { text: eventLabel(evt), cls: 'rw-structure-event-text' });
                 var meta = [evt.plotAct, evt.plotBeat, evt.plotLine || evt.plotline].filter(Boolean);
@@ -13683,7 +14691,7 @@ function renderCharacterLifeCinema(view, container) {
                     var summary = details.createEl('summary', { cls: 'rw-structure-group-summary' });
                     summary.createEl('strong', { text: title });
                     summary.createEl('span', { text: item.events.length + ' 个事件', cls: 'my-char-muted' });
-                    if (ch.storyTime) details.createEl('div', { text: '故事时间：' + ch.storyTime, cls: 'rw-structure-meta rw-structure-group-meta' });
+                    if (ch.storyTime) details.createEl('div', { text: '故事时间：' + rwAppendEraHint(self.plugin,ch.storyTime), cls: 'rw-structure-meta rw-structure-group-meta' });
                     var chapterActions = details.createEl('div', { cls: 'rw-structure-chapter-actions' });
                     if (ch.path) {
                         var openChapter = chapterActions.createEl('button', { text: '打开章节正文', cls: 'my-char-btn-ghost my-char-btn-sm' });
@@ -14018,7 +15026,7 @@ function renderCharacterLifeCinema(view, container) {
         [['png','PNG 图片'],['pdf','PDF 文档']].forEach(function(x){var o=format.createEl('option',{text:x[1]});o.value=x[0];});
         var exportBtn=row.createEl('button',{text:'生成并导出',cls:'my-char-view-btn'});
         var hint=box.createEl('div',{cls:'my-char-muted'});
-        async function fillTargets(){target.empty();if(kind.value==='outline'){target.createEl('option',{text:'全部章节大纲'}).value='*';try{var outlineFile=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);if(outlineFile){var outlineText=await self.app.vault.read(outlineFile),re=/^##\s+(.+)\s*$/gm,m;while((m=re.exec(outlineText))){var op=target.createEl('option',{text:m[1].trim()});op.value=m[1].trim();}}}catch(e){console.warn('读取章节标题失败',e);}}else{(self.chars||[]).slice().sort(function(a,b){return a.name.localeCompare(b.name,'zh-CN');}).forEach(function(c){var o=target.createEl('option',{text:c.name});o.value=c.name;});if(!target.options.length)target.createEl('option',{text:'暂无人物'}).value='';}hint.textContent=kind.value==='relation'?'导出所选人物与其直接关联人物的关系网络图。':kind.value==='profile'?'导出人物字段档案及其关系摘要。':kind.value==='lifecycle'?'导出出生、首次出场、死亡及相关时间线事件的纯享版。':'可选择全部大纲或某一个章节大纲。';}
+        async function fillTargets(){target.empty();if(kind.value==='outline'){target.createEl('option',{text:'全部章节大纲'}).value='*';try{var outlineFile=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);if(outlineFile){var outlineText=await self.app.vault.read(outlineFile),outlineNodes=rwParseOutlineNodes(outlineText).leaves;outlineNodes.forEach(function(n){var op=target.createEl('option',{text:n.title});op.value=n.title;});}}catch(e){console.warn('读取章节标题失败',e);}}else{(self.chars||[]).slice().sort(function(a,b){return a.name.localeCompare(b.name,'zh-CN');}).forEach(function(c){var o=target.createEl('option',{text:c.name});o.value=c.name;});if(!target.options.length)target.createEl('option',{text:'暂无人物'}).value='';}hint.textContent=kind.value==='relation'?'导出所选人物与其直接关联人物的关系网络图。':kind.value==='profile'?'导出人物字段档案及其关系摘要。':kind.value==='lifecycle'?'导出出生、首次出场、死亡及相关时间线事件的纯享版。':'可选择全部大纲或某一个章节大纲。';}
         kind.addEventListener('change',fillTargets);fillTargets();
         function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
         function fieldRows(c){var f=c&&c.fields||{};if(Array.isArray(f))return f.map(function(x){return [x.name||x.key||'资料',x.value||''];});return Object.keys(f).map(function(k){var v=f[k];return [k,Array.isArray(v)?v.join('、'):typeof v==='object'&&v!==null?JSON.stringify(v):String(v==null?'':v)];});}
@@ -14029,7 +15037,7 @@ function renderCharacterLifeCinema(view, container) {
             try {
             var type=kind.value,name=target.value,title='',body='';
             if(type==='outline'){
-                var file=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);if(!file)throw new Error('找不到故事大纲文件，请检查设置中的路径');var md=await self.app.vault.read(file);if(name&&name!=='*'){var headingRe=/^##\s+(.+)\s*$/gm,hm,sections=[];while((hm=headingRe.exec(md)))sections.push({title:hm[1].trim(),start:hm.index,end:headingRe.lastIndex});var chosen=sections.find(function(x){return x.title===name;});if(!chosen)throw new Error('找不到所选章节，请刷新后重试');var chosenEnd=sections[sections.indexOf(chosen)+1]?sections[sections.indexOf(chosen)+1].start:md.length;md=md.slice(chosen.start,chosenEnd).trim();title='章节大纲·'+name;}else title='章节大纲';body='<pre style="white-space:pre-wrap;font-family:inherit">'+esc(md)+'</pre>';
+                var file=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);if(!file)throw new Error('找不到故事大纲文件，请检查设置中的路径');var md=await self.app.vault.read(file);if(name&&name!=='*'){var outlineLeaves=rwParseOutlineNodes(md).leaves,chosen=outlineLeaves.filter(function(x){return x.title===name;})[0];if(!chosen)throw new Error('找不到所选章节，请刷新后重试');md=md.slice(chosen.start,chosen.end).trim();title='章节大纲·'+name;}else title='章节大纲';body='<pre style="white-space:pre-wrap;font-family:inherit">'+esc(md)+'</pre>';
             }else{
                 var c=(self.chars||[]).find(function(x){return x.name===name;});if(!c)throw new Error('请先选择有效人物');title=name+(type==='relation'?'·人物关系图':type==='profile'?'·人物档案':'·生命周期');
                 if(type==='profile'){
@@ -14954,6 +15962,8 @@ async function rwBuildWorldlineArchive(plugin, characterContent, relationContent
         worldlineCharacterOverrides: deepCloneJson(plugin.settings.worldlineCharacterOverrides || {}),
         worldlineCharacterHistory: deepCloneJson(plugin.settings.worldlineCharacterHistory || { records: [] }),
         outlineEventLinks: deepCloneJson(plugin.settings.outlineEventLinks || {}),
+        outlineChapterLinks: deepCloneJson(plugin.settings.outlineChapterLinks || {}),
+        outlineHiddenCalendarItems: deepCloneJson(plugin.settings.outlineHiddenCalendarItems || {}),
         worldRecords: deepCloneJson(plugin.settings.worldRecords || []),
         worldCategories: deepCloneJson(plugin.settings.worldCategories || []),
         sidecars: sidecars,
@@ -15030,6 +16040,8 @@ async function rwRestoreWorldlineArchive(view, archive) {
         if (archive.version >= 2) {
             plugin.settings.worldlineCharacterHistory = deepCloneJson(archive.worldlineCharacterHistory || { records: [] });
             plugin.settings.outlineEventLinks = deepCloneJson(archive.outlineEventLinks || {});
+            plugin.settings.outlineChapterLinks = deepCloneJson(archive.outlineChapterLinks || {});
+            plugin.settings.outlineHiddenCalendarItems = deepCloneJson(archive.outlineHiddenCalendarItems || {});
             plugin.settings.worldRecords = deepCloneJson(archive.worldRecords || []);
             plugin.settings.worldCategories = deepCloneJson(archive.worldCategories || []);
             var sidecarDir = rwGetProjectStorageDir(plugin);
@@ -15383,6 +16395,11 @@ var QuickAddEventModal = /** @class */ (function (_super) {
         }
         updateAppearHint();
         tagSelect.addEventListener('change', updateAppearHint);
+        var peopleRow = el.createEl('div', { cls: 'my-char-form-row' });
+        peopleRow.createEl('label', { text: '关联人物（可选）', cls: 'my-char-form-label' });
+        var peopleInput = peopleRow.createEl('input', { type: 'text', cls: 'my-char-form-input', attr: { placeholder: '填写人物档案中的姓名，多个用顿号分隔，如：孙悟空、唐僧' } });
+        if (isEdit && Array.isArray(evt.people)) peopleInput.value = evt.people.join('、');
+        peopleRow.createEl('small', { text: '用于「正在写作」精准检索人物相关事件；留空时仍会兼容旧事件的正文名称匹配。', cls: 'my-char-view-muted' });
         var eventRow = el.createEl('div', { cls: 'my-char-form-row' });
         eventRow.createEl('label', { text: '事件内容 *', cls: 'my-char-form-label' });
         var eventInput = eventRow.createEl('textarea', { cls: 'my-char-form-input' });
@@ -15472,7 +16489,7 @@ var QuickAddEventModal = /** @class */ (function (_super) {
                 var cb = row.createEl('input', { type: 'checkbox' });
                 cb.checked = selectedChapterRefs.some(function(ref) { return rwChapterReferenceMatches(ref, ch); });
                 row.createEl('span', { text: ch.name || ch.path });
-                if (ch.storyTime) row.createEl('small', { text: rwSplitChapterStoryTimes(ch.storyTime).length > 1 ? ('多时间段：' + rwSplitChapterStoryTimes(ch.storyTime).join('；')) : ch.storyTime });
+                if (ch.storyTime) row.createEl('small', { text: rwSplitChapterStoryTimes(ch.storyTime).length > 1 ? ('多时间段：' + rwSplitChapterStoryTimes(ch.storyTime).map(function(t){return rwAppendEraHint(self.plugin,t);}).join('；')) : rwAppendEraHint(self.plugin,ch.storyTime) });
                 cb.addEventListener('change', function() {
                     if (cb.checked) { if (!selectedChapterRefs.some(function(ref) { return rwChapterReferenceMatches(ref, ch); })) selectedChapterRefs.push(value); }
                     else selectedChapterRefs = selectedChapterRefs.filter(function(ref) { return !rwChapterReferenceMatches(ref, ch); });
@@ -15507,6 +16524,7 @@ var QuickAddEventModal = /** @class */ (function (_super) {
         el.insertBefore(eventRow, el.children[1] || null);
         makeEventSection('归属与时间', '卷部、章节、场景、故事时间及持续区间', [volRow, yearRow, monthRow, storyTimeRow, durationRow], false);
         makeEventSection('事件标签', '主标签与可选细分标签', [tagRow, secondaryRow], false);
+        makeEventSection('人物关联', '明确记录事件涉及的人物，便于前情检索', [peopleRow], false);
         makeEventSection('情节与来源', '事件集、情节线、伏笔状态及跨世界线来源', [eventSetRow, plotRow, statusRow, mergeRow, sourceWorldlineRow], false);
         makeEventSection('章节关联与设计', '关联章节、按章节记录故事构思', [noteRow, typeof designRow !== 'undefined' ? designRow : null], false);
 
@@ -15537,6 +16555,7 @@ var QuickAddEventModal = /** @class */ (function (_super) {
                 primaryTag: tagSelect.value,
                 secondaryTags: Array.from(secondarySelect.selectedOptions).map(function(op){return op.value;}).filter(Boolean),
                 event: eventInput.value.trim(),
+                people: Array.from(new Set(peopleInput.value.split(/[、,，;；|\n]+/).map(function (x) { return x.trim(); }).filter(Boolean))),
                 eventId: (isEdit && evt.eventId) ? evt.eventId : createTimelineEventId(),
                 chapterNotes: normalizeChapterNotes(noteInput.value),
                 plotLine: plotInput.value.trim(),
@@ -15587,9 +16606,7 @@ function normalizeOrgRelations(items) {
     });
 }
 function compareOrgRelationTime(a, b) {
-    var av = getTimeSortValue(a.startTime), bv = getTimeSortValue(b.startTime);
-    if (av !== null && bv !== null && av !== bv) return av - bv;
-    return String(a.startTime || '').localeCompare(String(b.startTime || ''), 'zh-CN');
+    return rwCompareStoryTimeForSort(a && a.startTime, b && b.startTime);
 }
 // 组织关系一律以事件线的 currentTimePoint（当前写作进度）为准。
 // 返回 current / history / future / unknown；不受时间过滤开关影响。
@@ -15947,7 +16964,7 @@ MyView.prototype.renderOrgRelationsManager = function(container) {
         var row=list.createEl('article',{cls:'rw-org-rel-row'});
         var top=row.createEl('div',{cls:'rw-org-rel-row-top'});
         top.createEl('strong',{text:r.from});top.createEl('span',{text:r.type,cls:'rw-org-rel-type'});top.createEl('strong',{text:r.to});
-        row.createEl('div',{text:(r.startTime||'开始时间未注明')+(r.endTime?' — '+r.endTime:' — 未记录结束时间'),cls:'rw-org-rel-time'});
+        row.createEl('div',{text:rwAppendEraHint(self.plugin,(r.startTime||'开始时间未注明')+(r.endTime?' — '+r.endTime:''))+(r.endTime?'':' — 未记录结束时间'),cls:'rw-org-rel-time'});
         if(r.territory)row.createEl('div',{text:'涉及地域：'+r.territory,cls:'rw-org-rel-desc'});
         if(r.eventRef)row.createEl('div',{text:'关联事件：'+r.eventRef,cls:'rw-org-rel-desc'});
         if(r.desc)row.createEl('div',{text:r.desc,cls:'rw-org-rel-desc'});
@@ -16144,7 +17161,7 @@ MyView.prototype.renderOrgRelationsPanel = function(container) {
             top.createEl('span',{text:r.type,cls:'rw-org-rel-type rw-org-rel-type-'+(r.type==='联盟'?'alliance':r.type==='敌对'?'hostile':r.type==='附属'||r.type==='从属'?'subordinate':'neutral')});
             top.createEl('strong',{text:r.to});
             var timeLabel=(r.startTime||'开始时间未注明')+(r.endTime?' — '+r.endTime:' — 未记录结束时间');
-            row.createEl('div',{text:timeLabel,cls:'rw-org-rel-time'});
+            row.createEl('div',{text:rwAppendEraHint(self.plugin,timeLabel),cls:'rw-org-rel-time'});
             if(mode==='future') row.createEl('div',{text:'尚未到达这段关系的开始时间',cls:'rw-org-rel-status'});
             if(mode==='unknown') row.createEl('div',{text:'缺少当前进度或时间格式无法可靠比较，请补充/统一时间格式',cls:'rw-org-rel-status'});
             if(r.territory)row.createEl('div',{text:'涉及地域：'+r.territory,cls:'rw-org-rel-desc'});
@@ -16218,7 +17235,7 @@ MyView.prototype.renderOrgTerritoryPanel = function(container) {
     panel.createEl('div',{text:'按当前写作进度「'+(progress||'未设置')+'」计算领地归属；同一领地以最近一条已生效记录为当前状态。',cls:'rw-org-rel-progress'});
     if(!all.length){panel.createEl('div',{text:'暂无领地变迁记录。可记录城池取得、占领、割让、失守、收复与独立等历史。',cls:'my-char-view-empty'});return;}
     var list=panel.createEl('div',{cls:'rw-org-rel-list'}); var groups={current:[],history:[],future:[],unknown:[]}; all.forEach(function(r){groups[classifyOrgTerritoryAtProgress(r,progress,all)].push(r);});
-    ['current','future','history','unknown'].forEach(function(k){if(!groups[k].length)return; var title={current:'当前有效',future:'待发生',history:'历史记录',unknown:'待确认'}[k]; list.createEl('h4',{text:title+' · '+groups[k].length}); groups[k].sort(function(a,b){return compareOrgRelationTime(b,a);}).forEach(function(r){var row=list.createEl('article',{cls:'rw-org-rel-row'});var top=row.createEl('div',{cls:'rw-org-rel-row-top'});top.createEl('strong',{text:r.territory});top.createEl('span',{text:r.action,cls:'rw-org-rel-type'});var ownerBtn=top.createEl('button',{text:r.owner||'归属未注明',cls:'rw-text-link'});if(r.owner)ownerBtn.addEventListener('click',function(ev){ev.stopPropagation();self._focusFactionName=r.owner;self.expandedFactions=self.expandedFactions||{};self.expandedFactions[r.owner]=true;self.renderCurrentTab(panel.parentElement.parentElement);});row.createEl('div',{text:(r.startTime||'时间未注明')+(r.endTime?' — '+r.endTime:' — 至今/未注明'),cls:'rw-org-rel-time'});if(r.previousOwner)row.createEl('div',{text:'原归属：'+r.previousOwner,cls:'rw-org-rel-desc'});if(r.eventRef)row.createEl('div',{text:'关联事件：'+r.eventRef,cls:'rw-org-rel-desc'});var linked=(self.orgRelations||[]).filter(function(or){return String(or.territory||'').trim()===r.territory;});if(linked.length){var linkBox=row.createEl('div',{cls:'rw-org-rel-desc'});linkBox.createEl('strong',{text:'关联组织关系：'});linked.forEach(function(or){var relationState=classifyOrgRelationAtProgress(or,progress);var stateLabel={current:'当前',history:'历史',future:'待发生',unknown:'待确认'}[relationState]||relationState;linkBox.createEl('span',{text:or.from+' '+or.type+' '+or.to+'（'+stateLabel+'）；'});});}if(r.owner && self.factions && self.factions.length && !self.factions.some(function(f){return f.name===r.owner;}))row.createEl('div',{text:'提示：当前归属「'+r.owner+'」尚未在阵营/组织列表中登记，可检查名称是否一致。',cls:'rw-org-rel-status'});if(r.desc)row.createEl('div',{text:r.desc,cls:'rw-org-rel-desc'});var tools=row.createEl('div',{cls:'rw-org-rel-actions'});tools.createEl('button',{text:'编辑',cls:'my-char-btn-ghost my-char-btn-xs'}).addEventListener('click',function(){self.showOrgTerritoryDialog(r);});tools.createEl('button',{text:'删除',cls:'my-char-btn-danger my-char-btn-xs'}).addEventListener('click',function(){if(!confirmDestructiveAction('删除这条领地变迁记录？','不会删除组织或其他历史记录。'))return;var before=deepCloneJson(self.orgTerritoryChanges),historySnapshot=createUndoSnapshot(self,'删除领地变迁记录');self.orgTerritoryChanges=self.orgTerritoryChanges.filter(function(x){return x.id!==r.id;});self.saveFactionsAndRelations().then(function(){commitUndoSnapshot(self,historySnapshot);self.render();new obsidian.Notice('领地变迁记录已删除');}).catch(async function(e){self.orgTerritoryChanges=before;try{await self.saveFactionsAndRelations();}catch(re){console.error(re);}new obsidian.Notice('删除失败，已尝试恢复：'+(e.message||e),8000);});});});});
+    ['current','future','history','unknown'].forEach(function(k){if(!groups[k].length)return; var title={current:'当前有效',future:'待发生',history:'历史记录',unknown:'待确认'}[k]; list.createEl('h4',{text:title+' · '+groups[k].length}); groups[k].sort(function(a,b){return compareOrgRelationTime(b,a);}).forEach(function(r){var row=list.createEl('article',{cls:'rw-org-rel-row'});var top=row.createEl('div',{cls:'rw-org-rel-row-top'});top.createEl('strong',{text:r.territory});top.createEl('span',{text:r.action,cls:'rw-org-rel-type'});var ownerBtn=top.createEl('button',{text:r.owner||'归属未注明',cls:'rw-text-link'});if(r.owner)ownerBtn.addEventListener('click',function(ev){ev.stopPropagation();self._focusFactionName=r.owner;self.expandedFactions=self.expandedFactions||{};self.expandedFactions[r.owner]=true;self.renderCurrentTab(panel.parentElement.parentElement);});row.createEl('div',{text:rwAppendEraHint(self.plugin,(r.startTime||'时间未注明')+(r.endTime?' — '+r.endTime:''))+(r.endTime?'':' — 至今/未注明'),cls:'rw-org-rel-time'});if(r.previousOwner)row.createEl('div',{text:'原归属：'+r.previousOwner,cls:'rw-org-rel-desc'});if(r.eventRef)row.createEl('div',{text:'关联事件：'+r.eventRef,cls:'rw-org-rel-desc'});var linked=(self.orgRelations||[]).filter(function(or){return String(or.territory||'').trim()===r.territory;});if(linked.length){var linkBox=row.createEl('div',{cls:'rw-org-rel-desc'});linkBox.createEl('strong',{text:'关联组织关系：'});linked.forEach(function(or){var relationState=classifyOrgRelationAtProgress(or,progress);var stateLabel={current:'当前',history:'历史',future:'待发生',unknown:'待确认'}[relationState]||relationState;linkBox.createEl('span',{text:or.from+' '+or.type+' '+or.to+'（'+stateLabel+'）；'});});}if(r.owner && self.factions && self.factions.length && !self.factions.some(function(f){return f.name===r.owner;}))row.createEl('div',{text:'提示：当前归属「'+r.owner+'」尚未在阵营/组织列表中登记，可检查名称是否一致。',cls:'rw-org-rel-status'});if(r.desc)row.createEl('div',{text:r.desc,cls:'rw-org-rel-desc'});var tools=row.createEl('div',{cls:'rw-org-rel-actions'});tools.createEl('button',{text:'编辑',cls:'my-char-btn-ghost my-char-btn-xs'}).addEventListener('click',function(){self.showOrgTerritoryDialog(r);});tools.createEl('button',{text:'删除',cls:'my-char-btn-danger my-char-btn-xs'}).addEventListener('click',function(){if(!confirmDestructiveAction('删除这条领地变迁记录？','不会删除组织或其他历史记录。'))return;var before=deepCloneJson(self.orgTerritoryChanges),historySnapshot=createUndoSnapshot(self,'删除领地变迁记录');self.orgTerritoryChanges=self.orgTerritoryChanges.filter(function(x){return x.id!==r.id;});self.saveFactionsAndRelations().then(function(){commitUndoSnapshot(self,historySnapshot);self.render();new obsidian.Notice('领地变迁记录已删除');}).catch(async function(e){self.orgTerritoryChanges=before;try{await self.saveFactionsAndRelations();}catch(re){console.error(re);}new obsidian.Notice('删除失败，已尝试恢复：'+(e.message||e),8000);});});});});
 };
 
 // ========== 阵营编辑弹窗 ==========
@@ -17068,7 +18085,7 @@ var DetailModal = /** @class */ (function (_super) {
                 var card=rows.createEl('article',{cls:'rw-org-membership-card'});
                 var title=card.createEl('div',{cls:'rw-org-membership-title'});title.createEl('strong',{text:r.organization});title.createEl('span',{text:r.type,cls:'rw-org-rel-type'});
                 if(r.position)card.createEl('div',{text:'职位 / 身份：'+r.position,cls:'rw-org-membership-meta'});
-                card.createEl('div',{text:(r.startTime||'开始时间未注明')+' — '+(r.endTime||'未记录结束时间'),cls:'rw-org-membership-meta'});
+                card.createEl('div',{text:rwAppendEraHint(self.plugin,(r.startTime||'开始时间未注明')+(r.endTime?' — '+r.endTime:''))+(r.endTime?'':' — 未记录结束时间'),cls:'rw-org-membership-meta'});
                 if(r.reason)card.createEl('div',{text:'变动原因：'+r.reason,cls:'rw-org-membership-meta'});
                 if(r.successionFrom)card.createEl('div',{text:'继任自：'+r.successionFrom+(r.successionBasis&&r.successionBasis!=='未注明'?' · '+r.successionBasis:''),cls:'rw-org-membership-meta'});
                 if(r.linkedEvent)card.createEl('div',{text:'关联事件：'+r.linkedEvent,cls:'rw-org-membership-meta'});
@@ -17172,28 +18189,19 @@ var DetailModal = /** @class */ (function (_super) {
             if (lc.birth) {
                 var birthRow = lcPanel.createEl('div', { cls: 'my-char-lifecycle-row' });
                 birthRow.createEl('strong', { text: '出生：' });
-                birthRow.createEl('span', { text: lc.birth });
+                birthRow.createEl('span', { text: rwAppendEraHint(this.view.plugin,lc.birth) });
                 if (lc.lifespan !== null && lc.lifespan !== undefined && lc.death) birthRow.createEl('small', { text: '（享年约 ' + lc.lifespan + ' 岁）', cls: 'my-char-view-muted' });
-                if (lc.birthParsed && lc.birthParsed.sortValue !== null) {
-                    birthRow.createEl('small', { text: ' (' + formatSortValue(lc.birthParsed.sortValue) + ')', cls: 'my-char-view-muted' });
-                }
             }
             if (lc.firstAppear) {
                 var appearRow = lcPanel.createEl('div', { cls: 'my-char-lifecycle-row' });
                 appearRow.createEl('strong', { text: '正文首次出现：' });
-                appearRow.createEl('span', { text: lc.firstAppear });
+                appearRow.createEl('span', { text: rwAppendEraHint(this.view.plugin,lc.firstAppear) });
                 if (lc.ageAtFirstAppear !== null && lc.ageAtFirstAppear !== undefined) appearRow.createEl('small', { text: '（约 ' + lc.ageAtFirstAppear + ' 岁）', cls: 'my-char-view-muted' });
-                if (lc.firstAppearParsed && lc.firstAppearParsed.sortValue !== null) {
-                    appearRow.createEl('small', { text: ' (' + formatSortValue(lc.firstAppearParsed.sortValue) + ')', cls: 'my-char-view-muted' });
-                }
             }
             if (lc.death) {
                 var deathRow = lcPanel.createEl('div', { cls: 'my-char-lifecycle-row' });
                 deathRow.createEl('strong', { text: '死亡：' });
-                deathRow.createEl('span', { text: lc.death });
-                if (lc.deathParsed && lc.deathParsed.sortValue !== null) {
-                    deathRow.createEl('small', { text: ' (' + formatSortValue(lc.deathParsed.sortValue) + ')', cls: 'my-char-view-muted' });
-                }
+                deathRow.createEl('span', { text: rwAppendEraHint(this.view.plugin,lc.death) });
             }
         }
 
@@ -17230,9 +18238,9 @@ var DetailModal = /** @class */ (function (_super) {
                     }
                     if (rel.startTime || rel.endTime) {
                         var timeText = '';
-                        if (rel.startTime) timeText += '📅 始于 ' + rel.startTime;
-                        if (rel.endTime) timeText += (timeText ? ' · ' : '') + '⌛ 止于 ' + rel.endTime;
-                        item.createEl('div', { text: timeText, cls: 'my-char-rel-time' });
+                        if (rel.startTime) timeText += '📅 始于 ' + rwAppendEraHint(self.view.plugin,rel.startTime);
+                        if (rel.endTime) timeText += (timeText ? ' · ' : '') + '⌛ 止于 ' + rwAppendEraHint(self.view.plugin,rel.endTime);
+                        item.createEl('div', { text: rwAppendEraHint(self.view.plugin,timeText), cls: 'my-char-rel-time' });
                     }
 
                     otherLink.addEventListener('click', function () {
@@ -18110,7 +19118,7 @@ el.createEl('p', {
         }
         addManagedMarkdownSetting('世界观资料文件', 'worldbuildingFilePath', RW_WORLD_FILE, rwBuildWorldMarkdown([], ''), '世界观结构化资料卡');
         addManagedMarkdownSetting('抽签池文件', 'drawPoolFilePath', RW_DRAW_FILE, rwDefaultDrawMarkdown(), '抽签分类和候选内容');
-        addManagedMarkdownSetting('故事大纲文件', 'outlineFilePath', RW_OUTLINE_FILE, '# 故事大纲\n\n## 第一幕：建置\n\n## 第二幕：对抗\n\n## 第三幕：解决\n', '章节、幕与情节结构');
+        addManagedMarkdownSetting('故事大纲文件', 'outlineFilePath', RW_OUTLINE_FILE, '# 故事大纲\n\n全书核心主题：\n\n全书主线：\n\n## 卷：第一卷\n\n本卷目标：\n本卷主要矛盾：\n\n### 篇：第一篇\n\n篇章目标：\n\n#### 章节：第一章\n- 本章目标：\n- 核心冲突：\n- 关键转折：\n- 出场人物：\n- 状态：待写\n', '全书、卷、篇与章节规划');
 
         new obsidian.Setting(el)
             .setName('Obsidian 图谱节点文件夹')
@@ -18936,12 +19944,13 @@ function getRecordSortValue(record) {
 // 按时间排序（从旧到新；无法解析的时间排到最后）
 function sortHistoryByTime(history) {
     return history.slice().sort(function(a, b) {
-        var va = getRecordSortValue(a);
-        var vb = getRecordSortValue(b);
-        if (va !== null && vb !== null) return va - vb;
-        if (va !== null) return -1;
-        if (vb !== null) return 1;
-        return (a.recordDate || '').localeCompare(b.recordDate || '');
+        var av = rwGetGlobalStoryTimeValue(a.timestamp || a.eventYear || '');
+        var bv = rwGetGlobalStoryTimeValue(b.timestamp || b.eventYear || '');
+        if (av == null || bv == null) {
+            if (av == null && bv == null) return Number(a.timestamp || 0) - Number(b.timestamp || 0);
+            return av == null ? 1 : -1;
+        }
+        return av - bv;
     });
 }
 
@@ -19034,6 +20043,7 @@ function buildTimelineEventOptions(view, charA, charB) {
             month: evt.month,
             event: evt.event,
             tag: evt.tag || '',
+            sortValue: eventSortValue(evt),
             isRelated: hasA && hasB
         };
         if (item.isRelated) related.push(item);
@@ -19041,11 +20051,12 @@ function buildTimelineEventOptions(view, charA, charB) {
     }
     function sortEvents(list) {
         list.sort(function(a, b) {
-            var ay = parseHistoricalDate(a.year);
-            var by = parseHistoricalDate(b.year);
-            var av = ay && ay.sortValue !== null ? ay.sortValue : 0;
-            var bv = by && by.sortValue !== null ? by.sortValue : 0;
-            return bv - av;
+            var av = a.sortValue, bv = b.sortValue;
+            if (av == null || bv == null) {
+                if (av == null && bv == null) return a.timelineIndex - b.timelineIndex;
+                return av == null ? 1 : -1;
+            }
+            return bv - av || a.timelineIndex - b.timelineIndex;
         });
     }
     sortEvents(related);
@@ -19177,53 +20188,14 @@ function buildIntimacyCurvePoints(history) {
 
 function assignChartXValues(points) {
     if (points.length === 0) return points;
-    var dated = [];
-    var undated = [];
-    for (var i = 0; i < points.length; i++) {
-        if (points[i].sortValue !== null && points[i].sortValue !== undefined) {
-            dated.push(points[i]);
-        } else {
-            undated.push(points[i]);
-        }
-    }
-
+    // 无法映射到全局历法的记录没有时间坐标，不能伪造为“最后发生”。
+    var dated = points.filter(function(point) { return point.sortValue !== null && point.sortValue !== undefined && isFinite(Number(point.sortValue)); });
     dated.sort(function(a, b) {
         if (a.sortValue !== b.sortValue) return a.sortValue - b.sortValue;
         return a.order - b.order;
     });
-    undated.sort(function(a, b) { return a.order - b.order; });
-
-    var result = dated.slice();
-    if (dated.length >= 2) {
-        var minD = dated[0].sortValue;
-        var maxD = dated[dated.length - 1].sortValue;
-        var span = Math.max(maxD - minD, 1);
-        var step = span / (undated.length + 1);
-        for (var ui = 0; ui < undated.length; ui++) {
-            undated[ui].chartX = maxD + step * (ui + 1);
-            result.push(undated[ui]);
-        }
-        for (var di = 0; di < dated.length; di++) {
-            dated[di].chartX = dated[di].sortValue;
-        }
-    } else if (dated.length === 1) {
-        dated[0].chartX = dated[0].sortValue;
-        for (var uj = 0; uj < undated.length; uj++) {
-            undated[uj].chartX = dated[0].sortValue + (uj + 1);
-            result.push(undated[uj]);
-        }
-    } else {
-        for (var uk = 0; uk < undated.length; uk++) {
-            undated[uk].chartX = uk;
-            result.push(undated[uk]);
-        }
-    }
-
-    result.sort(function(a, b) {
-        if (a.chartX !== b.chartX) return a.chartX - b.chartX;
-        return a.order - b.order;
-    });
-    return result;
+    dated.forEach(function(point) { point.chartX = Number(point.sortValue); });
+    return dated;
 }
 
 function formatChartXLabel(sortValue, fallbackLabel) {
@@ -19239,6 +20211,12 @@ function renderIntimacyCurveChart(container, history, options) {
     var rawPoints = buildIntimacyCurvePoints(history);
     if (rawPoints.length === 0) return null;
     var points = assignChartXValues(rawPoints);
+    if (!points.length) {
+        var undatedWrap = container.createEl('div');
+        undatedWrap.style.cssText = compact ? 'margin:4px 0;font-size:10px;color:#888;' : 'margin:12px 0;padding:10px;background:#fafbfc;border-radius:8px;border:1px solid #e8e8e8;font-size:12px;color:#666;';
+        undatedWrap.textContent = '记录尚未设置可识别的故事时间，暂不绘制时间曲线。';
+        return undatedWrap;
+    }
     if (points.length === 1) {
         var singleWrap = container.createEl('div');
         singleWrap.style.cssText = compact ? 'margin:4px 0;font-size:10px;color:#888;' : 'margin:12px 0;padding:10px;background:#fafbfc;border-radius:8px;border:1px solid #e8e8e8;font-size:12px;color:#666;';
@@ -20019,7 +20997,7 @@ MyView.prototype.renderDeskTab = function(container) {
         calendar: ['故事日历', '按当前世界线的虚构历法浏览事件，也可右键创建任意故事记录', '🗓️'],
         timeline: ['时间线', '按年代浏览和编辑事件', '📅'],
         plots: ['伏笔管理', '追踪埋设、推进与回收', '🧵'],
-        outline: ['故事大纲', '章节目录、三幕式与节拍', '📖'],
+        outline: ['故事大纲', '全书、卷、篇、章节层级规划', '📖'],
         structureMap: ['小说结构地图', '按章节、情节线和故事时间浏览全书', '🗺️'],
         chapterStatus: ['章节情况', '当前正文的事件时间线、故事设计、人物、阵营与伏笔', '🗂️'],
         lifecycle: ['人物生命周期', '出生、出场与死亡时间轴', '⏳'],
@@ -20077,7 +21055,7 @@ MyView.prototype.renderIntimacyHistoryTab = function(container) {
       var pairHistory=pair==='*'?rows:rows.filter(function(h){return true;});
       if(pairHistory.length) renderIntimacyCurveChart(chart,pairHistory,{width:560,height:180,compact:false});
       var summary=list.createEl('div',{cls:'my-char-muted'});summary.textContent='共 '+rows.length+' 条记录';
-      rows.forEach(function(h){var card=list.createEl('div',{cls:'my-char-panel-card'});card.style.margin='8px 0';var head=card.createEl('div');head.style.cssText='display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;';head.createEl('strong',{text:(h.charA||'未知')+' ⇄ '+(h.charB||'未知')});head.createEl('span',{text:String(h.recordDate||h.timestamp||'未注明时间')});card.createEl('div',{text:(h.oldValue==null?'—':h.oldValue)+' → '+(h.newValue==null?'—':h.newValue)+' · '+(h.changeReason||h.reason||'未填写原因')});if(h.eventName||h.event)card.createEl('div',{text:'关联事件：'+(h.eventName||h.event),cls:'my-char-muted'});});
+      rows.forEach(function(h){var card=list.createEl('div',{cls:'my-char-panel-card'});card.style.margin='8px 0';var head=card.createEl('div');head.style.cssText='display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;';head.createEl('strong',{text:(h.charA||'未知')+' ⇄ '+(h.charB||'未知')});head.createEl('span',{text:rwAppendEraHint(self.plugin,String(h.recordDate||h.timestamp||'未注明时间'))});card.createEl('div',{text:(h.oldValue==null?'—':h.oldValue)+' → '+(h.newValue==null?'—':h.newValue)+' · '+(h.changeReason||h.reason||'未填写原因')});if(h.eventName||h.event)card.createEl('div',{text:'关联事件：'+(h.eventName||h.event),cls:'my-char-muted'});});
       if(!rows.length) list.createEl('div',{text:'暂无匹配记录。可在人物关系详情中修改亲密度并填写变化原因，系统会逐步积累历史。',cls:'my-char-muted'});
     }
     pairSelect.addEventListener('change',draw);search.addEventListener('input',draw);draw();
@@ -20115,7 +21093,7 @@ MyView.prototype.renderPlotsTab = function(container) {
             g.events.forEach(function (e, index) {
                 var details = card.createEl('details', { cls: 'rw-plot-event' });
                 var summary = details.createEl('summary', { cls: 'rw-plot-event-summary' });
-                summary.createEl('span', { text: (e.storyYear || e.chapterStoryTime || e.year || '未注明时间') + ' · ' + (e.plotStatus || '未标状态'), cls: 'rw-plot-event-meta' });
+                summary.createEl('span', { text: rwAppendEraHint(self.plugin,(e.storyYear || e.chapterStoryTime || e.year || '未注明时间')) + ' · ' + (e.plotStatus || '未标状态'), cls: 'rw-plot-event-meta' });
                 var previewText = String(e.event || '（该节点没有填写事件内容）').replace(/\s+/g, ' ').trim();
                 summary.createEl('span', { text: previewText, cls: 'rw-plot-event-preview' });
                 var body = details.createEl('div', { cls: 'rw-plot-event-body' });
@@ -20366,10 +21344,11 @@ function rwRenderMarkdown(app, markdown, target, component){
     if(obsidian.MarkdownRenderer&&obsidian.MarkdownRenderer.render){obsidian.MarkdownRenderer.render(app,markdown||'（暂无内容）',target,'',component);}
     else {target.createEl('pre',{text:markdown||'（暂无内容）'});}
 }
-function rwOutlineEventLinkKey(outlinePath, sectionTitle) { return String(outlinePath || '') + '::' + String(sectionTitle || '').trim().toLowerCase(); }
-function rwGetOutlineLinkedEventIds(plugin, outlinePath, sectionTitle) {
+function rwOutlineEventLinkKey(outlinePath, sectionTitle, level) { return String(outlinePath || '') + '::' + (level ? String(level) + '::' : '') + String(sectionTitle || '').trim().toLowerCase(); }
+function rwGetOutlineLinkedEventIds(plugin, outlinePath, sectionTitle, level) {
     var links = plugin && plugin.settings && plugin.settings.outlineEventLinks || {};
-    var value = links[rwOutlineEventLinkKey(outlinePath, sectionTitle)];
+    var value = level ? links[rwOutlineEventLinkKey(outlinePath, sectionTitle, level)] : null;
+    if (!Array.isArray(value)) value = links[rwOutlineEventLinkKey(outlinePath, sectionTitle)];
     return Array.isArray(value) ? value.slice() : [];
 }
 async function rwMigrateOutlineEventLinks(plugin, file, outlinePath, markdown) {
@@ -20400,9 +21379,62 @@ function rwOutlineEventMatchesSection(settings, event, sectionTitle, linkedIds) 
     var designs = rwGetStoryDesignEntries(event);
     if (designs.some(function(d) { return d.chapter && rwChapterReferenceMatches(d.chapter, pseudo); })) return true;
     // 章节库可能保存的是完整文件路径，而大纲标题只写章节名；统一再经章节库解析一次。
-    var chapter = rwResolveChapterRecord(settings, section);
+    var chapter = rwResolveOutlineChapterRecord(settings, section);
     if (chapter && refs.some(function(ref) { return rwChapterReferenceMatches(ref, chapter); })) return true;
     return false;
+}
+function rwOutlineCalendarItemKey(item) {
+    if (!item) return '';
+    var source = item.source || {};
+    // 优先使用源记录的稳定 ID/路径；标题、时间修改后仍保留作者的隐藏选择。
+    var stableId = item.sourceId || source.eventId || source.id || item.meta || source.path || source.filePath || '';
+    if (stableId) return [item.layer || '', item.kind || '', String(stableId)].join('::').toLowerCase();
+    return [item.layer || '', item.kind || '', item.title || '', item.rawTime || ''].join('::').toLowerCase();
+}
+function rwOutlineCalendarItemMatchesSection(settings, item, sectionTitle, chapterRecord, linkedIds, calendarConfig) {
+    if (!item || !sectionTitle) return false;
+    var source = item.source || {};
+    if (item.layer === 'events' && rwOutlineEventMatchesSection(settings, source, sectionTitle, linkedIds)) return true;
+    // 章节与日历按故事时间范围自动联动：章节范围内的所有日历资料均纳入，
+    // 不要求逐条事件手动标记章节；时间范围使用当前世界线历法解析并按区间重叠判断。
+    if (chapterRecord && chapterRecord.storyTime && calendarConfig) {
+        var chapterSegments = rwSplitChapterStoryTimes(chapterRecord.storyTime);
+        var overlapsChapterTime = chapterSegments.some(function(segment) {
+            var parsedRange = rwParseChapterTimeRange(segment);
+            var chapterStart = null, chapterEnd = null;
+            if (parsedRange) {
+                var parsedStart = rwCalendarParseDate(parsedRange.start, calendarConfig);
+                var parsedEnd = rwCalendarParseDate(parsedRange.end, calendarConfig);
+                chapterStart = parsedStart && parsedStart.start;
+                chapterEnd = parsedEnd && parsedEnd.end;
+            } else {
+                var parsedSingle = rwCalendarParseDate(segment, calendarConfig);
+                chapterStart = parsedSingle && parsedSingle.start;
+                chapterEnd = parsedSingle && parsedSingle.end;
+            }
+            if (chapterStart == null || chapterEnd == null || item.start == null) return false;
+            var itemEnd = item.end == null ? item.start + 1 : item.end;
+            return item.start < chapterEnd && itemEnd > chapterStart;
+        });
+        if (overlapsChapterTime) return true;
+    }
+    if (chapterRecord) {
+        var itemMeta = String(item.meta || '').replace(/\\/g, '/');
+        if (chapterRecord.path && itemMeta.indexOf(String(chapterRecord.path).replace(/\\/g, '/') + '|') === 0) return true;
+        var sourcePath = String(source.path || source.filePath || source.file || '').replace(/\\/g, '/');
+        if (sourcePath && chapterRecord.path && sourcePath === String(chapterRecord.path).replace(/\\/g, '/')) return true;
+        var sourceName = String(source.name || source.title || source.chapter || '').trim();
+        if (sourceName && rwChapterReferenceMatches(sourceName, chapterRecord)) return true;
+    }
+    var refs = rwGetEventChapterReferences(source);
+    var pseudo = chapterRecord || {name:String(sectionTitle),path:String(sectionTitle),chapterNumber:rwExtractChapterNumber(sectionTitle)};
+    if (refs.some(function(ref){ return rwChapterReferenceMatches(ref, pseudo); })) return true;
+    var designs = rwGetStoryDesignEntries(source);
+    if (designs.some(function(d){ return d.chapter && rwChapterReferenceMatches(d.chapter, pseudo); })) return true;
+    return false;
+}
+function rwOutlineCalendarLayerLabel(layer) {
+    return ({events:'故事事件',people:'人物活动/生命节点',chapterAppear:'章节出场',relations:'人物关系',org:'阵营与组织',chapters:'章节进度',world:'世界观时间',custom:'自定义内容'})[layer] || '其他资料';
 }
 function rwSetOutlineLinkedEventIds(body) {
     return String(body || '').replace(/\n?<!--\s*rw-timeline-events:[^>]*-->\s*/ig, '\n').trim();
@@ -20469,101 +21501,258 @@ var OutlineTemplateModal = /** @class */ (function (_super) {
     return OutlineTemplateModal;
 }(obsidian.Modal));
 
+// 统一解析故事大纲层级。旧版只有二级标题的文件仍按原有大纲条目显示；
+// 新结构使用 ## 卷、### 篇、#### 章节。标题和正文仍保存在作者自己的 Markdown 文件中。
+function rwParseOutlineNodes(markdown) {
+    var source = String(markdown || ''), matches = [], re = /^(#{1,4})\s+(.+?)\s*$/gm, m;
+    while ((m = re.exec(source))) {
+        var level = m[1].length, rawTitle = m[2].trim(), title = rawTitle;
+        // 兼容旧版 Markdown：原有 ###/#### 常用于正文小标题，只有带明确层级前缀的标题才参与大纲树。
+        if (level === 2) title = rawTitle.replace(/^卷[：:、\s]+/, '').trim();
+        if (level === 3) { if (!/^(篇|篇纲)[：:、\s]/.test(rawTitle)) continue; title = rawTitle.replace(/^(篇|篇纲)[：:、\s]+/, '').trim(); }
+        if (level === 4) { if (!/^(章|章节|章节纲)[：:、\s]/.test(rawTitle)) continue; title = rawTitle.replace(/^(章|章节|章节纲)[：:、\s]+/, '').trim(); }
+        if (!title) continue;
+        matches.push({ level: level, title: title, rawTitle: rawTitle, start: m.index, headingEnd: re.lastIndex, children: [], parent: null });
+    }
+    var roots = [], stack = [];
+    matches.forEach(function(node, index) {
+        while (stack.length && stack[stack.length - 1].level >= node.level) stack.pop();
+        if (stack.length) { node.parent = stack[stack.length - 1]; node.parent.children.push(node); }
+        else roots.push(node);
+        stack.push(node);
+        var nextAny = matches[index + 1];
+        node.bodyEnd = nextAny ? nextAny.start : source.length;
+        var nextPeer = null;
+        for (var j = index + 1; j < matches.length; j++) { if (matches[j].level <= node.level) { nextPeer = matches[j]; break; } }
+        node.end = nextPeer ? nextPeer.start : source.length;
+        node.body = source.slice(node.headingEnd, node.bodyEnd).trim();
+        node.index = index;
+    });
+    matches.forEach(function(node) { node.isChapter = !node.children.length && (node.level === 4 || (node.level === 2 && !/卷/.test(node.rawTitle))); });
+    return { source: source, roots: roots, nodes: matches, leaves: matches.filter(function(node) { return !!node.isChapter; }) };
+}
+function rwResolveOutlineChapterRecord(settings, reference) {
+    var chapters = settings && settings.chapterLibrary && Array.isArray(settings.chapterLibrary.chapters) ? settings.chapterLibrary.chapters : [];
+    var normalize = function(v) { return String(v || '').replace(/^\[\[/, '').replace(/\]\]$/, '').split('|')[0].replace(/\.md$/i, '').trim().toLowerCase(); };
+    var ref = normalize(reference); if (!ref) return null;
+    var exact = chapters.filter(function(ch) {
+        if (!ch) return false;
+        var names = [ch.name, ch.path].concat(Array.isArray(ch.aliases) ? ch.aliases : []);
+        return names.some(function(v) { return normalize(v) === ref; });
+    });
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return null;
+    var number = rwExtractChapterNumber(reference); if (number == null) return null;
+    var numbered = chapters.filter(function(ch) {
+        var stored = ch && ch.chapterNumber !== null && ch.chapterNumber !== undefined && ch.chapterNumber !== '' ? Number(ch.chapterNumber) : null;
+        if (stored === null || !isFinite(stored)) stored = rwExtractChapterNumber(ch && (ch.name || ch.path));
+        return stored !== null && stored !== undefined && Number(stored) === Number(number);
+    });
+    return numbered.length === 1 ? numbered[0] : null;
+}
+function rwOutlineChapterLinkKey(outlinePath, node) { return String(outlinePath || '') + '::' + String(node && node.level || '') + '::' + String(node && node.title || '').trim().toLowerCase(); }
+function rwResolveOutlineChapterFromLibrary(settings, node) {
+    if (!node) return null;
+    var refs = [node.title];
+    var body = String(node.body || '');
+    var re = /^\s*[-*]\s*(?:正文|正文文件|章节文件|文件|章节)\s*[：:]\s*(.+?)\s*$/gm, match;
+    while ((match = re.exec(body))) {
+        var value = String(match[1] || '').trim();
+        var wiki = value.match(/^\[\[([^\]]+)\]\]$/);
+        refs.push(wiki ? wiki[1].split('|')[0] : value.replace(/^`|`$/g, ''));
+    }
+    for (var i = 0; i < refs.length; i++) {
+        var found = rwResolveOutlineChapterRecord(settings, refs[i]);
+        if (found) return found;
+    }
+    return null;
+}
+function rwOutlineNodeLabel(node) { return node.level === 1 ? '全书总纲' : node.level === 2 ? (/卷/.test(node.rawTitle) || node.children.length ? '卷纲' : '大纲条目') : node.level === 3 ? '篇纲' : '章节'; }
+
 MyView.prototype.renderOutlineTab = function(container) {
-    var self = this; container.empty(); container.classList.add('my-char-scroll-section','rw-outline-manager');
-    var head=container.createEl('div',{cls:'rw-module-hero'}); head.createEl('div',{text:'STORY BLUEPRINT',cls:'rw-module-eyebrow'}); head.createEl('h3',{text:'故事大纲',cls:'my-char-section-title'}); head.createEl('p',{text:'把章节、目标、冲突和转折变成可浏览、可维护的创作结构。资料保存在 Vault 的 Markdown 文件中。',cls:'my-char-muted'});
+    var self = this; container.empty(); container.classList.add('my-char-scroll-section','rw-outline-manager','rw-outline-hierarchy');
+    var head=container.createEl('div',{cls:'rw-module-hero'});
+    head.createEl('div',{text:'STORY BLUEPRINT',cls:'rw-module-eyebrow'});
+    head.createEl('h3',{text:'故事大纲',cls:'my-char-section-title'});
+    head.createEl('p',{text:'按全书、卷、篇、章节整理创作规划。章节正文直接读取现有章节库，不重复导入或手动关联；已有旧版大纲仍可继续使用。',cls:'my-char-muted'});
     var actions=head.createEl('div',{cls:'rw-module-actions'});
     var fileLink=actions.createEl('button',{text:'打开大纲 Markdown',cls:'my-char-btn-ghost'});
     fileLink.addEventListener('click',async function(){try{var f=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);if(!f){new obsidian.Notice('找不到故事大纲文件，请检查设置中的文件路径；插件不会自动重建。');return;}await self.app.workspace.getLeaf(false).openFile(f);}catch(e){showUserError('打开大纲失败',e);}});
+    var plotsBtn=actions.createEl('button',{text:'查看伏笔管理',cls:'my-char-btn-ghost'});
+    plotsBtn.addEventListener('click',function(){self.tab='plots';self.render();});
     var area=container.createEl('div',{cls:'rw-outline-content'}); area.createEl('div',{text:'正在读取故事大纲…',cls:'my-char-muted'});
     (async function(){try{
-        var initial='# 故事大纲\n\n'+(self.plugin.settings.novelOutlineText||'## 第一幕：建置\n\n- 核心目标：\n- 引爆事件：\n- 第一转折：\n\n## 第二幕：对抗\n\n- 主要阻碍：\n- 中点反转：\n- 最低谷：\n\n## 第三幕：解决\n\n- 高潮选择：\n- 结局变化：\n');
-        var outlinePath=rwGetOutlinePath(self.plugin); var file=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE); if(!file){rwMissingFileMessage(area,'故事大纲',outlinePath);return;} var md=await self.app.vault.read(file); md=await rwMigrateOutlineEventLinks(self.plugin,file,outlinePath,md); area.empty();
-        var sections=[]; var re=/^##\s+(.+)\s*$/gm, m, matches=[]; while((m=re.exec(md))) matches.push({title:m[1].trim(),start:m.index,end:re.lastIndex});
-        matches.forEach(function(x,i){sections.push({title:x.title,body:md.slice(x.end,i+1<matches.length?matches[i+1].start:md.length).trim(),start:x.start,headingEnd:x.end,end:i+1<matches.length?matches[i+1].start:md.length,index:i});});
-        var stats=area.createEl('div',{cls:'rw-outline-stats'}); stats.createEl('strong',{text:String(sections.length)}); stats.createEl('span',{text:'个大纲章节 / 幕'});
-        var add=area.createEl('div',{cls:'rw-inline-create'}); var title=add.createEl('input',{type:'text',placeholder:'新增章节或情节段标题…',cls:'my-char-form-input'}); var addBtn=add.createEl('button',{text:'＋ 添加',cls:'my-char-view-btn'});
-        addBtn.addEventListener('click',async function(){var v=title.value.trim();if(!v)return;var latest=await self.app.vault.read(file);var tpl=rwGetOutlineTemplates(self.plugin).filter(function(t){return t.id===templateSelect.value;})[0]||rwGetActiveOutlineTemplate(self.plugin);var bodyText=tpl.fields.map(function(f){return '- '+f+'：'+(/状态/.test(f)?'待写':'');}).join('\n');await self.app.vault.modify(file,latest.trimEnd()+'\n\n## '+v+'\n\n'+bodyText+'\n');title.value='';self.render();});
-        var templateBar=area.createEl('div',{cls:'rw-outline-template-bar'});templateBar.createEl('span',{text:'新章节模板'});var templateSelect=templateBar.createEl('select',{cls:'my-char-select'});rwGetOutlineTemplates(self.plugin).forEach(function(t){templateSelect.createEl('option',{text:t.name,attr:{value:t.id}});});templateSelect.value=rwGetActiveOutlineTemplate(self.plugin).id;
+        var outlinePath=rwGetOutlinePath(self.plugin), file=await rwResolveConfiguredFile(self.plugin,'outlineFilePath',RW_OUTLINE_FILE);
+        if(!file){rwMissingFileMessage(area,'故事大纲',outlinePath);return;}
+        var md=await self.app.vault.read(file); md=await rwMigrateOutlineEventLinks(self.plugin,file,outlinePath,md); area.empty();
+        var parsed=rwParseOutlineNodes(md), sections=parsed.nodes, leaves=parsed.leaves;
+        var library=(self.plugin.settings.chapterLibrary&&Array.isArray(self.plugin.settings.chapterLibrary.chapters))?self.plugin.settings.chapterLibrary.chapters:[];
+        // 大纲直接读取现有章节库索引；不另扫正文目录，也不建立第二份章节记录。
+        var matchedLeaves=leaves.filter(function(node){return !!rwResolveOutlineChapterFromLibrary(self.plugin.settings,node);});
+        var matchedPaths=Object.create(null);leaves.forEach(function(node){var ch=rwResolveOutlineChapterFromLibrary(self.plugin.settings,node);if(ch&&ch.path)matchedPaths[ch.path]=true;});
+        var unplannedLibraryChapters=library.filter(function(ch){return ch&&ch.path&&!matchedPaths[ch.path];});
+        unplannedLibraryChapters.sort(function(a,b){var an=a.chapterNumber!=null?Number(a.chapterNumber):rwExtractChapterNumber(a.name||a.path),bn=b.chapterNumber!=null?Number(b.chapterNumber):rwExtractChapterNumber(b.name||b.path);if(an==null)an=Number.MAX_SAFE_INTEGER;if(bn==null)bn=Number.MAX_SAFE_INTEGER;return an-bn||String(a.name||a.path).localeCompare(String(b.name||b.path),'zh-CN');});
+        var unredeemed=0;try{unredeemed=novelExt&&typeof novelExt.getUnredeemedPlotLines==='function'?novelExt.getUnredeemedPlotLines(self.timeline||[],self.plugin.settings).length:0;}catch(_e){}
+        var stats=area.createEl('div',{cls:'rw-outline-stats rw-outline-overview-stats'});
+        [[String(parsed.roots.length),'全书总纲/顶层结构'],[String(leaves.length),'章节规划条目'],[String(matchedLeaves.length)+' / '+String(leaves.length),'自动匹配章节库'],[String(unplannedLibraryChapters.length),'章节库尚未纳入大纲'],[String(unredeemed),'未回收伏笔']].forEach(function(x){var item=stats.createEl('div',{cls:'rw-outline-stat-item'});item.createEl('strong',{text:x[0]});item.createEl('span',{text:x[1]});});
+        // 已写到一半的作者可一次性把章节库中的现有章节纳入大纲；不复制正文，只写入标题和正文引用。
+        var importPanel=area.createEl('section',{cls:'rw-outline-import-panel'});
+        var importHead=importPanel.createEl('div',{cls:'rw-outline-import-head'});
+        var importTitle=importHead.createEl('div');importTitle.createEl('strong',{text:'从章节库批量纳入大纲'});importTitle.createEl('span',{text:'已有正文无需逐章添加，导入后再慢慢补充章纲。',cls:'my-char-muted'});
+        importHead.createEl('span',{text:String(unplannedLibraryChapters.length)+' 章待纳入',cls:'rw-outline-import-count'});
+        var importControls=importPanel.createEl('div',{cls:'rw-outline-import-controls'});
+        var rangeStart=importControls.createEl('input',{type:'number',placeholder:'起始章节编号',cls:'my-char-form-input'});
+        var rangeEnd=importControls.createEl('input',{type:'number',placeholder:'结束章节编号',cls:'my-char-form-input'});
+        var importAll=importControls.createEl('button',{text:'纳入全部未规划章节',cls:'my-char-view-btn'});
+        var importRange=importControls.createEl('button',{text:'纳入指定范围',cls:'my-char-btn-ghost'});
+        function importLibraryChapters(rangeOnly){
+            return async function(){try{
+                if(!unplannedLibraryChapters.length){new obsidian.Notice('没有尚未纳入大纲的章节');return;}
+                var chosen=unplannedLibraryChapters;
+                if(rangeOnly){var from=Number(rangeStart.value),to=Number(rangeEnd.value);if(!Number.isFinite(from)||!Number.isFinite(to)||from>to){new obsidian.Notice('请填写有效的起止章节编号');return;}chosen=unplannedLibraryChapters.filter(function(ch){var n=ch.chapterNumber!=null?Number(ch.chapterNumber):rwExtractChapterNumber(ch.name||ch.path);return n!=null&&n>=from&&n<=to;});}
+                if(!chosen.length){new obsidian.Notice('指定范围内没有待纳入的章节');return;}
+                var latest=await self.app.vault.read(file), latestParsed=rwParseOutlineNodes(latest);
+                var already=Object.create(null);latestParsed.leaves.forEach(function(n){var ch=rwResolveOutlineChapterFromLibrary(self.plugin.settings,n);if(ch&&ch.path)already[ch.path]=true;});
+                chosen=chosen.filter(function(ch){return !already[ch.path];});if(!chosen.length){new obsidian.Notice('所选章节已经全部纳入大纲');return;}
+                var safeName=function(v){return String(v||'未命名章节').replace(/[\r\n]/g,' ').replace(/^#+\s*/,'').trim()||'未命名章节';};
+                var block='\n## 卷：已写章节（待整理）\n\n### 篇：从章节库批量纳入\n';
+                chosen.forEach(function(ch){var title=safeName(ch.name||String(ch.path||'').split('/').pop().replace(/\.md$/i,''));var number=ch.chapterNumber!=null?Number(ch.chapterNumber):rwExtractChapterNumber(title);var display=number!=null&&!/^第\s*\d+/.test(title)?('第'+number+'章 '+title):title;var path=String(ch.path||'').replace(/\\/g,'/');block+='\n#### 章节：'+display+'\n- 正文文件：[['+path+']]\n- 状态：待补章纲\n';});
+                pushUndoSnapshot(self,'从章节库批量纳入 '+chosen.length+' 章');
+                var updated=latest.replace(/\s*$/,'')+'\n'+block+'\n';await self.app.vault.modify(file,updated);
+                new obsidian.Notice('已将 '+chosen.length+' 章纳入大纲。它们集中放在「已写章节（待整理）」下，可之后再移动到对应卷篇。');self.render();
+            }catch(err){showUserError('批量纳入章节失败',err);}};
+        }
+        importAll.addEventListener('click',importLibraryChapters(false));importRange.addEventListener('click',importLibraryChapters(true));
+        if(!unplannedLibraryChapters.length){importAll.disabled=true;importRange.disabled=true;}
+        var createPanel=area.createEl('section',{cls:'rw-outline-create-panel'});
+        createPanel.createEl('strong',{text:'添加大纲层级'});
+        createPanel.createEl('span',{text:'全书总纲 → 卷纲 → 篇纲 → 章节。旧版标题与正文小标题会保留；Markdown 层级标记为「# 全书」「## 卷：」「### 篇：」「#### 章节：」。',cls:'my-char-muted'});
+        var createRow=createPanel.createEl('div',{cls:'rw-outline-create-row'});
+        var levelSelect=createRow.createEl('select',{cls:'my-char-form-input'});
+        [['2','新增卷纲'],['3','新增篇纲'],['4','新增章节']].forEach(function(x){levelSelect.createEl('option',{text:x[1],attr:{value:x[0]}});});
+        var parentSelect=createRow.createEl('select',{cls:'my-char-form-input'});
+        var titleInput=createRow.createEl('input',{type:'text',placeholder:'输入大纲名称…',cls:'my-char-form-input'});
+        var addBtn=createRow.createEl('button',{text:'＋ 添加',cls:'my-char-view-btn'});
+        function refreshParents(){var level=Number(levelSelect.value), parentLevel=level-1, candidates=sections.filter(function(n){return n.level===parentLevel;});parentSelect.empty();if(level===2&&!candidates.length){parentSelect.createEl('option',{text:'顶层卷纲',attr:{value:''}});parentSelect.disabled=true;return;}parentSelect.disabled=false;parentSelect.createEl('option',{text:'选择所属'+(level===2?'全书总纲':level===3?'卷纲':'篇纲'),attr:{value:''}});candidates.forEach(function(n){var o=parentSelect.createEl('option',{text:n.title,attr:{value:String(n.index)}});});}
+        levelSelect.addEventListener('change',refreshParents);refreshParents();
+        addBtn.addEventListener('click',async function(){
+            var title=titleInput.value.trim(), level=Number(levelSelect.value);if(!title){new obsidian.Notice('请填写大纲名称');titleInput.focus();return;}
+            var latest=await self.app.vault.read(file), latestParsed=rwParseOutlineNodes(latest), insertAt=latest.length, parent=null;
+            if(level>2 || (level===2&&latestParsed.nodes.some(function(n){return n.level===1;}))){var parentIndex=Number(parentSelect.value);parent=latestParsed.nodes.filter(function(n){return n.index===parentIndex&&n.level===level-1;})[0];if(!parent){new obsidian.Notice('请先选择所属'+(level===2?'全书总纲':level===3?'卷纲':'篇纲'));return;}insertAt=parent.end;}
+            var template=rwGetOutlineTemplates(self.plugin).filter(function(t){return t.id===templateSelect.value;})[0]||rwGetActiveOutlineTemplate(self.plugin);
+            var bodyText=level===4?('\n'+template.fields.map(function(f){return '- '+f+'：'+(/状态/.test(f)?'待写':'');}).join('\n')+'\n'):'';
+            var heading='\n'+ '#'.repeat(level)+' '+(level===2?'卷：':level===3?'篇：':'章节：')+title+'\n'+bodyText+'\n';
+            pushUndoSnapshot(self,'新增故事大纲：'+title);
+            await self.app.vault.modify(file,latest.slice(0,insertAt).replace(/\s*$/,'')+'\n'+heading+latest.slice(insertAt).replace(/^\s*/,'').replace(/^/,'\n'));
+            titleInput.value='';new obsidian.Notice('已添加'+(level===2?'卷纲':level===3?'篇纲':'章节大纲')+'：'+title);self.render();
+        });
+        var templateBar=area.createEl('div',{cls:'rw-outline-template-bar'});templateBar.createEl('span',{text:'章节模板'});var templateSelect=templateBar.createEl('select',{cls:'my-char-select'});rwGetOutlineTemplates(self.plugin).forEach(function(t){templateSelect.createEl('option',{text:t.name,attr:{value:t.id}});});templateSelect.value=rwGetActiveOutlineTemplate(self.plugin).id;
         templateSelect.addEventListener('change',function(){self.plugin.settings.activeOutlineTemplate=templateSelect.value;self.plugin.saveSettings();});
         var manageTemplate=templateBar.createEl('button',{text:'管理章节模板',cls:'my-char-btn-ghost'});manageTemplate.addEventListener('click',function(){new OutlineTemplateModal(self.app,self.plugin,self).open();});
-        var outlineFoldBar=area.createEl('div',{cls:'rw-outline-fold-bar'});
-        var outlineCards=[];
-        var expandOutlines=outlineFoldBar.createEl('button',{text:'▼ 全部展开',cls:'my-char-btn-ghost my-char-btn-xs'});
-        var collapseOutlines=outlineFoldBar.createEl('button',{text:'▶ 全部收起',cls:'my-char-btn-ghost my-char-btn-xs'});
-        expandOutlines.addEventListener('click',function(){outlineCards.forEach(function(card){card.open=true;});});
-        collapseOutlines.addEventListener('click',function(){outlineCards.forEach(function(card){card.open=false;});});
-        outlineFoldBar.createEl('span',{text:'默认收起 · 可按需展开章节',cls:'my-char-muted'});
-        var list=area.createEl('div',{cls:'rw-outline-list'});
-        if(!sections.length) list.createEl('div',{text:'还没有大纲章节。可以从上方添加，或直接编辑 Markdown 文件。',cls:'my-char-view-empty'});
-        sections.forEach(function(sec,i){
-            var card=list.createEl('details',{cls:'rw-outline-card'});card.open=false;outlineCards.push(card);
-            var sum=card.createEl('summary');sum.createEl('strong',{text:sec.title});sum.createEl('span',{text:'展开内容',cls:'rw-outline-open-hint'});
+        var foldBar=area.createEl('div',{cls:'rw-outline-fold-bar'}), outlineCards=[];
+        var expand=foldBar.createEl('button',{text:'▼ 全部展开',cls:'my-char-btn-ghost my-char-btn-xs'}), collapse=foldBar.createEl('button',{text:'▶ 全部收起',cls:'my-char-btn-ghost my-char-btn-xs'});
+        expand.addEventListener('click',function(){outlineCards.forEach(function(card){card.open=true;});});collapse.addEventListener('click',function(){outlineCards.forEach(function(card){card.open=false;});});
+        foldBar.createEl('span',{text:'章节正文自动读取；相关创作资料按本章故事时间范围自动汇总，可隐藏或恢复显示。',cls:'my-char-muted'});
+        var list=area.createEl('div',{cls:'rw-outline-list rw-outline-tree'});
+        // 大纲只显示时间线中明确关联到本章节的事件；不再汇总故事日历的其他资料。
+        if(!sections.length)list.createEl('div',{text:'还没有大纲内容。可以从上方创建卷纲，也可以继续直接编辑 Markdown 文件。',cls:'my-char-view-empty'});
+        function renderNode(node,parentEl){
+            var card=parentEl.createEl('details',{cls:'rw-outline-card rw-outline-node rw-outline-level-'+node.level});card.open=node.level<=2;outlineCards.push(card);
+            var summary=card.createEl('summary');var titleWrap=summary.createEl('span',{cls:'rw-outline-node-title'});titleWrap.createEl('span',{text:rwOutlineNodeLabel(node),cls:'rw-outline-level-tag'});titleWrap.createEl('strong',{text:node.title});
+            summary.createEl('span',{text:node.children.length?'包含 '+node.children.length+' 个下级':'展开内容',cls:'rw-outline-open-hint'});
             var body=card.createEl('div',{cls:'rw-outline-card-body'});
-            var sectionTools=body.createEl('div',{cls:'rw-module-actions'});var deleteSection=sectionTools.createEl('button',{text:'删除本章大纲',cls:'my-char-btn-ghost'});deleteSection.addEventListener('click',async function(ev){ev.preventDefault();ev.stopPropagation();if(!confirm('删除章节大纲「'+sec.title+'」？\n\n将删除该标题下的全部大纲内容及其事件关联；不会删除时间线事件或故事线设计。此操作可通过操作历史撤销。'))return;try{pushUndoSnapshot(self,'删除章节大纲：'+sec.title);var latest=await self.app.vault.read(file);var fresh=[],rr=/^##\s+(.+)\s*$/gm,mm2;while((mm2=rr.exec(latest)))fresh.push({title:mm2[1].trim(),start:mm2.index,end:rr.lastIndex});var target=fresh[sec.index];if(!target||target.title!==sec.title){var same=fresh.filter(function(x){return x.title===sec.title;});if(same.length===1)target=same[0];else{new obsidian.Notice('大纲结构已变化或存在同名章节，请刷新后重试');return;}}var end=fresh[fresh.indexOf(target)+1]?fresh[fresh.indexOf(target)+1].start:latest.length;var before=latest.slice(0,target.start);var after=latest.slice(end);var nextText=(before.replace(/\n+$/,'\n\n')+after.replace(/^\n+/, '')).replace(/\n{4,}/g,'\n\n\n');var oldLinks=deepCloneJson(self.plugin.settings.outlineEventLinks||{});var oldMarkdown=latest;try{await self.app.vault.modify(file,nextText.trimEnd()+'\n');var linkKey=rwOutlineEventLinkKey(outlinePath,sec.title);if(self.plugin.settings.outlineEventLinks)delete self.plugin.settings.outlineEventLinks[linkKey];await self.plugin.saveSettings();}catch(commitError){self.plugin.settings.outlineEventLinks=oldLinks;try{await self.plugin.saveSettings();}catch(settingsRollbackError){console.error('[故事大纲] 关联设置回滚失败',settingsRollbackError);}try{var currentOutline=await self.app.vault.read(file);if(currentOutline!==oldMarkdown)await self.app.vault.modify(file,oldMarkdown);}catch(fileRollbackError){console.error('[故事大纲] Markdown 回滚失败',fileRollbackError);}throw commitError;}new obsidian.Notice('已删除章节大纲及其事件关联：'+sec.title+'（可在操作历史中撤销）');self.render();}catch(err){showUserError('删除章节大纲失败',err);}});
-            var linkedIds=rwGetOutlineLinkedEventIds(self.plugin,outlinePath,sec.title);
-            var linkedEvents=(self.timeline||[]).filter(function(e){return rwOutlineEventMatchesSection(self.plugin.settings,e,sec.title,linkedIds);});
-            var linkedBox=body.createEl('section',{cls:'rw-outline-linked-events'});
-            var linkedHead=linkedBox.createEl('div',{cls:'rw-outline-linked-head'});
-            linkedHead.createEl('strong',{text:'关联的时间线事件'});
-            linkedHead.createEl('span',{text:String(linkedEvents.length)+' 条',cls:'rw-outline-linked-count'});
-            if(linkedEvents.length){
-                var linkedList=linkedBox.createEl('div',{cls:'rw-outline-linked-list'});
-                linkedEvents.forEach(function(evt,index){
-                    var item=linkedList.createEl('article',{cls:'rw-outline-linked-event'});
-                    var eventTop=item.createEl('div',{cls:'rw-outline-event-main'});
-                    eventTop.createEl('span',{text:(evt.year||'未标注时间')+(evt.month&&evt.month!=='未标注'?' · '+evt.month:''),cls:'rw-outline-event-date'});
-                    eventTop.createEl('div',{text:evt.event||'未命名事件',cls:'rw-outline-event-title'});
-                    var eventActions=item.createEl('div',{cls:'rw-outline-event-actions'});
-                    var jump=eventActions.createEl('button',{text:'查看事件',cls:'rw-outline-text-action'});
-                    jump.addEventListener('click',function(){self.tab='timeline';self._pendingFocusEvent=evt;self._pendingHighlightLineIndex=evt._lineIndex!=null?evt._lineIndex:null;self.render();});
-                    var designs = rwGetStoryDesignEntries(evt).filter(function (d) {
-                        var chapter = String(d.chapter || '').replace(/^\[\[/, '').replace(/\]\]$/, '').split('|')[0].replace(/\.md$/i, '').trim();
-                        var sectionTitle = String(sec.title || '').trim();
-                        return chapter && (chapter === sectionTitle || chapter.toLowerCase() === sectionTitle.toLowerCase() || sectionTitle.toLowerCase().indexOf(chapter.toLowerCase()) === 0 || chapter.toLowerCase().indexOf(sectionTitle.toLowerCase()) === 0);
-                    });
-                    if(designs.length){
-                        var designList=item.createEl('div',{cls:'rw-outline-design-list'});
-                        designs.forEach(function (design) {
-                            var designRow = designList.createEl('div', { cls: 'rw-outline-design-link' });
-                            var designText=designRow.createEl('div',{cls:'rw-outline-design-text'});
-                            designText.createEl('strong', { text: '✦ ' + (design.title || '故事设计') });
-                            designText.createEl('div', { text: design.content || '（尚未填写内容）', cls: 'rw-outline-design-preview' });
-                            var editDesign = designRow.createEl('button', { text: '编辑', cls: 'rw-outline-text-action' });
-                            editDesign.addEventListener('click', function () { new StoryDesignModal(self.app, self.plugin, self, evt, design.id).open(); });
-                        });
-                    }
-                    var addDesign = eventActions.createEl('button', { text: '＋ 新增故事线设计', cls: 'rw-outline-text-action' });
-                    addDesign.addEventListener('click', function () { new StoryDesignModal(self.app, self.plugin, self, evt, null, sec.title).open(); });
+            var sectionTools=body.createEl('div',{cls:'rw-module-actions'});
+            var deleteBtn=sectionTools.createEl('button',{text:'删除此'+rwOutlineNodeLabel(node),cls:'my-char-btn-ghost'});
+            deleteBtn.addEventListener('click',async function(ev){ev.preventDefault();ev.stopPropagation();if(!confirm('删除「'+node.title+'」及其下属大纲内容？\n\n不会删除正文文件、时间线事件或伏笔记录。'))return;try{
+                var latest=await self.app.vault.read(file), latestParsed=rwParseOutlineNodes(latest), target=latestParsed.nodes.filter(function(n){return n.start===node.start&&n.title===node.title&&n.level===node.level;})[0];
+                if(!target){new obsidian.Notice('大纲已发生变化，请刷新后重试');return;}
+                pushUndoSnapshot(self,'删除故事大纲：'+node.title);var next=latest.slice(0,target.start)+latest.slice(target.end);await self.app.vault.modify(file,next.replace(/\n{4,}/g,'\n\n\n').trimEnd()+'\n');
+                var links=self.plugin.settings.outlineEventLinks||{};var removedNodes=latestParsed.nodes.filter(function(n){return n.start>=target.start&&n.start<target.end;});removedNodes.forEach(function(n){delete links[rwOutlineEventLinkKey(outlinePath,n.title,n.level)];delete links[rwOutlineEventLinkKey(outlinePath,n.title)];});self.plugin.settings.outlineEventLinks=links;var chapterLinks=self.plugin.settings.outlineChapterLinks||{};removedNodes.forEach(function(n){delete chapterLinks[rwOutlineChapterLinkKey(outlinePath,n)];});self.plugin.settings.outlineChapterLinks=chapterLinks;await self.plugin.saveSettings();new obsidian.Notice('已删除大纲内容：'+node.title);self.render();
+            }catch(err){showUserError('删除大纲失败',err);}});
+            if(node.body){var rendered=body.createEl('div',{cls:'rw-outline-rendered markdown-rendered'});rwRenderMarkdown(self.app,node.body,rendered,self);}
+            if(node.isChapter){
+                var chapter=rwResolveOutlineChapterFromLibrary(self.plugin.settings,node);
+                // 兼容旧版本保存过的关联路径：仅在自动匹配失败时作为回退，不再要求作者手动关联。
+                if(!chapter){var legacyPath=(self.plugin.settings.outlineChapterLinks||{})[rwOutlineChapterLinkKey(outlinePath,node)];if(legacyPath){chapter=(self.plugin.settings.chapterLibrary&&self.plugin.settings.chapterLibrary.chapters||[]).filter(function(ch){return ch.path===legacyPath;})[0]||null;}}
+                var chapterInfo=body.createEl('section',{cls:'rw-outline-chapter-link-row rw-outline-auto-library-link'});
+                chapterInfo.createEl('span',{text:'章节库',cls:'rw-outline-chapter-link-label'});
+                if(chapter){
+                    var info=chapterInfo.createEl('div',{cls:'rw-outline-auto-match'});
+                    info.createEl('strong',{text:'自动读取：'+(chapter.name||chapter.path)});
+                    info.createEl('span',{text:(chapter.chapterNumber!=null?'第'+chapter.chapterNumber+'章':'')+(chapter.storyTime?' · '+rwAppendEraHint(self.plugin,chapter.storyTime):'')+(chapter.path?' · '+chapter.path:''),cls:'my-char-muted'});
+                    var openChapter=chapterInfo.createEl('button',{text:'打开章节正文',cls:'my-char-btn-ghost'});
+                    openChapter.addEventListener('click',async function(){var target=self.app.vault.getAbstractFileByPath(chapter.path);if(target)await self.app.workspace.getLeaf(false).openFile(target);else new obsidian.Notice('章节库记录对应的正文文件不存在：'+chapter.path);});
+                } else {
+                    chapterInfo.createEl('span',{text:'章节库中暂无匹配章节；请先在「时间线 → 章节库与故事时间」扫描/更新章节库。',cls:'rw-outline-match-status'});
+                }
+                // 仅复用时间线 Tab 的章节关联。章节时间范围不再触发日历资料自动汇总。
+                var linkedIds=rwGetOutlineLinkedEventIds(self.plugin,outlinePath,node.title,node.level);
+                var nodeHideKey=rwOutlineEventLinkKey(outlinePath,node.title,node.level);
+                var hiddenTimelineMap=self.plugin.settings.outlineHiddenTimelineEvents||(self.plugin.settings.outlineHiddenTimelineEvents={});
+                var hiddenTimelineIds=hiddenTimelineMap[nodeHideKey]||[];
+                var linkedTimelineEvents=(self.timeline||[]).filter(function(evt){
+                    if(!evt)return false;
+                    var linked=rwGetEventLinkedChapters(self.plugin.settings,evt);
+                    var matchesChapter=chapter&&linked.some(function(ch){return !!(ch&&((chapter.path&&ch.path&&String(ch.path).replace(/\\/g,'/')===String(chapter.path).replace(/\\/g,'/'))||(chapter.name&&ch.name&&String(ch.name).toLowerCase()===String(chapter.name).toLowerCase())));});
+                    return matchesChapter||rwOutlineEventMatchesSection(self.plugin.settings,evt,node.title,linkedIds);
                 });
-            } else linkedBox.createEl('p',{text:'尚未关联事件。大纲是计划，时间线是实际发生的事实；关联不会自动改写任何一方。',cls:'my-char-muted'});
-            var associate=body.createEl('button',{text:'＋ 关联时间线事件',cls:'my-char-btn-ghost'});
-            associate.addEventListener('click',async function(){
-                try{
-                    var allEvents=(self.timeline||[]).slice();
-                    if(!allEvents.length){new obsidian.Notice('当前时间线还没有事件');return;}
-                    await rwPersistTimelineEventIds(self.app,self.plugin,allEvents);
-                    var currentLinkedIds=linkedEvents.map(function(e){return e.eventId;}).filter(Boolean);
-                    var ids=await chooseTimelineEvents(self.app,allEvents,currentLinkedIds);
-                    if(ids===null)return;
-                    var latest=await self.app.vault.read(file);
-                    var sectionRe=/^##\s+(.+)\s*$/gm, mm, starts=[];while((mm=sectionRe.exec(latest)))starts.push({title:mm[1].trim(),start:mm.index,end:sectionRe.lastIndex});
-                    var target=starts[sec.index];if(!target||target.title!==sec.title){var same=starts.filter(function(x){return x.title===sec.title;});if(same.length===1)target=same[0];else{new obsidian.Notice('大纲章节位置已变化或存在同名章节，请刷新后重试');return;}}
-                    var next=starts.filter(function(x){return x.start>target.start;})[0];
-                    var sectionEnd=next?next.start:latest.length;
-                    var sectionText=latest.slice(target.end,sectionEnd);
-                    var newBody=rwSetOutlineLinkedEventIds(sectionText);
-                    latest=latest.slice(0,target.end)+'\n'+newBody+'\n\n'+latest.slice(sectionEnd);
-                    if(!self.plugin.settings.outlineEventLinks) self.plugin.settings.outlineEventLinks={};
-                    self.plugin.settings.outlineEventLinks[rwOutlineEventLinkKey(outlinePath,sec.title)]=Array.from(new Set((ids||[]).filter(Boolean)));
-                    await self.plugin.saveSettings();
-                    await self.app.vault.modify(file,latest);
-                    new obsidian.Notice('已更新大纲与时间线事件关联（内部保存，不再写入 MD 标记）');self.render();
-                }catch(err){showUserError('关联时间线事件失败',err);}
-            });
-            var rendered=body.createEl('div',{cls:'rw-outline-rendered markdown-rendered'});rwRenderMarkdown(self.app,sec.body||'尚未填写内容',rendered,self);
-            var row=body.createEl('div',{cls:'rw-module-actions'});var edit=row.createEl('button',{text:'在 Obsidian 中编辑',cls:'my-char-btn-ghost'});edit.addEventListener('click',async function(){await self.app.workspace.getLeaf(false).openFile(file);});
-        });
+                function timelineOutlineKey(evt){return String(evt.eventId||evt.id||rwEventFingerprint(evt,getTimelineFullPath(self.plugin))||[evt.event||evt.title||'',evt.year||evt.storyYear||'',evt._lineIndex||''].join('|'));}
+                var visibleTimelineEvents=linkedTimelineEvents.filter(function(evt){return hiddenTimelineIds.indexOf(timelineOutlineKey(evt))<0;});
+                var timelineFoldMap=self.plugin.settings.outlineTimelineEventsCollapsed||(self.plugin.settings.outlineTimelineEventsCollapsed={});
+                var linkedBox=body.createEl('details',{cls:'rw-outline-linked-events rw-outline-integrated-events rw-outline-timeline-fold'});
+                linkedBox.open=timelineFoldMap[nodeHideKey]!==true;
+                var linkedHead=linkedBox.createEl('summary',{cls:'rw-outline-linked-head'});
+                var linkedTitle=linkedHead.createEl('div',{cls:'rw-outline-linked-title'});
+                linkedTitle.createEl('span',{text:'时间线关联',cls:'rw-outline-event-kicker'});
+                linkedTitle.createEl('strong',{text:'关联事件'});
+                linkedHead.createEl('span',{text:String(visibleTimelineEvents.length)+' / '+String(linkedTimelineEvents.length)+' 条显示',cls:'rw-outline-linked-count'});
+                linkedBox.addEventListener('toggle',function(){
+                    var map=self.plugin.settings.outlineTimelineEventsCollapsed||(self.plugin.settings.outlineTimelineEventsCollapsed={});
+                    map[nodeHideKey]=!linkedBox.open;
+                    self.plugin.saveSettings();
+                });
+                if(linkedTimelineEvents.length){
+                    var linkedList=linkedBox.createEl('div',{cls:'rw-outline-linked-list'});
+                    linkedTimelineEvents.forEach(function(evt){
+                        var eventKey=timelineOutlineKey(evt),isHidden=hiddenTimelineIds.indexOf(eventKey)>=0;
+                        if(isHidden)return;
+                        var item=linkedList.createEl('article',{cls:'rw-outline-linked-event'});
+                        var main=item.createEl('div',{cls:'rw-outline-event-main'});
+                        var eventTime=evt.storyYear||evt.chapterStoryTime||evt.year||evt.date||evt.time||'时间未标注';
+                        main.createEl('span',{text:rwAppendEraHint(self.plugin,String(eventTime))+' · 时间线事件',cls:'rw-outline-event-date'});
+                        main.createEl('div',{text:evt.event||evt.title||evt.name||'未命名事件',cls:'rw-outline-event-title'});
+                        var detail=evt.description||evt.content||evt.summary||'';
+                        if(detail)main.createEl('div',{text:String(detail),cls:'rw-outline-design-preview'});
+                        var actions=item.createEl('div',{cls:'rw-outline-event-actions'});
+                        var hide=actions.createEl('button',{text:'隐藏此项',cls:'rw-outline-text-action'});
+                        hide.addEventListener('click',async function(){var map=self.plugin.settings.outlineHiddenTimelineEvents||(self.plugin.settings.outlineHiddenTimelineEvents={});var arr=map[nodeHideKey]||[];if(arr.indexOf(eventKey)<0)arr.push(eventKey);map[nodeHideKey]=arr;await self.plugin.saveSettings();self.render();});
+                    });
+                }else linkedBox.createEl('p',{text:'时间线中暂无明确关联到本章节的事件。可在「时间线」事件编辑中关联章节；章节时间范围不会自动引入其他日历资料。',cls:'my-char-muted'});
+                if(hiddenTimelineIds.length){
+                    var hiddenPanel=linkedBox.createEl('details',{cls:'rw-outline-hidden-calendar'});
+                    hiddenPanel.createEl('summary',{text:'已隐藏事件 · '+hiddenTimelineIds.length+' 项'});
+                    hiddenTimelineIds.forEach(function(key){
+                        var hiddenRow=hiddenPanel.createEl('div',{cls:'rw-outline-hidden-calendar-row'});
+                        var hiddenEvent=linkedTimelineEvents.filter(function(evt){return timelineOutlineKey(evt)===key;})[0];
+                        hiddenRow.createEl('span',{text:hiddenEvent?(hiddenEvent.event||hiddenEvent.title||hiddenEvent.name||'已隐藏事件'):'已隐藏事件'});
+                        var restore=hiddenRow.createEl('button',{text:'恢复显示',cls:'rw-outline-text-action'});
+                        restore.addEventListener('click',async function(){var map=self.plugin.settings.outlineHiddenTimelineEvents||{};map[nodeHideKey]=(map[nodeHideKey]||[]).filter(function(x){return x!==key;});await self.plugin.saveSettings();self.render();});
+                    });
+                }
+                var edit=body.createEl('button',{text:'在 Obsidian 中编辑',cls:'my-char-btn-ghost'});edit.addEventListener('click',async function(){await self.app.workspace.getLeaf(false).openFile(file);});
+            } else {
+                if(node.children.length){var childWrap=body.createEl('div',{cls:'rw-outline-children'});node.children.forEach(function(child){renderNode(child,childWrap);});}
+                var editParent=body.createEl('button',{text:'在 Obsidian 中编辑此层级',cls:'my-char-btn-ghost'});editParent.addEventListener('click',async function(){await self.app.workspace.getLeaf(false).openFile(file);});
+            }
+            return card;
+        }
+        parsed.roots.forEach(function(node){renderNode(node,list);});
+        var libraryPanel=area.createEl('details',{cls:'rw-outline-unplanned-library'});
+        libraryPanel.createEl('summary',{text:'章节库中尚未纳入大纲的章节（'+unplannedLibraryChapters.length+'）'});
+        var libraryList=libraryPanel.createEl('div',{cls:'rw-outline-unplanned-library-list'});
+        if(!library.length) libraryList.createEl('p',{text:'章节库目前没有索引章节。请先到「时间线 → 章节库与故事时间」扫描/更新。',cls:'my-char-muted'});
+        else if(!unplannedLibraryChapters.length) libraryList.createEl('p',{text:'章节库中的章节均已匹配到大纲条目。',cls:'my-char-muted'});
+        else unplannedLibraryChapters.forEach(function(ch){var row=libraryList.createEl('div',{cls:'rw-outline-unplanned-chapter'});row.createEl('span',{text:ch.name||ch.path});row.createEl('span',{text:rwAppendEraHint(self.plugin,ch.storyTime||'未设置故事时间'),cls:'my-char-muted'});var open=row.createEl('button',{text:'打开正文',cls:'my-char-btn-ghost'});open.addEventListener('click',async function(){var target=self.app.vault.getAbstractFileByPath(ch.path);if(target)await self.app.workspace.getLeaf(false).openFile(target);else new obsidian.Notice('章节库记录对应的正文文件不存在：'+ch.path);});});
     }catch(e){area.empty();area.createEl('div',{text:'大纲资料读取失败：'+(e&&e.message?e.message:String(e)),cls:'my-char-view-empty'});}})();
 };
 
@@ -20746,7 +21935,7 @@ MyView.prototype.renderDashboard = function(container) {
     var timeBar = container.createEl('div');
     timeBar.className = 'my-char-time-bar';
     timeBar.createEl('span', { text: '⏱️ 当前时间点：', cls: 'my-char-time-label' });
-    timeBar.createEl('span', { text: currentTimeStr || '（未设置）', cls: 'my-char-time-value' + (currentTimeStr ? ' is-set' : '') });
+    timeBar.createEl('span', { text: rwAppendEraHint(this.plugin,currentTimeStr || '') || '（未设置）', cls: 'my-char-time-value' + (currentTimeStr ? ' is-set' : '') });
     var setTimeBtn = timeBar.createEl('button', { text: '⚙️ 设置' });
     var dashboardWorldline=rwGetActiveWorldline(this.plugin);
     // 仪表盘与日历模块可能处于不同闭包；不要直接依赖日历模块闭包内的辅助函数。
@@ -21118,7 +22307,7 @@ MyView.prototype.renderDashboard = function(container) {
             row.style.cssText = 'padding:4px 0;border-bottom:1px solid #f0f0f0;font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;';
             var left = row.createEl('span');
             var tagLabel = evt.tag ? getTagLabel(self.plugin, evt.tag) : '📋';
-            left.textContent = '[' + (getTimelineStoryTimeLabel(evt) !== '未注明故事时间' ? getTimelineStoryTimeLabel(evt) : '未标注') + '] ' + tagLabel + ' ' + String(evt.event || '').substring(0, 40) + (String(evt.event || '').length > 40 ? '...' : '');
+            var timelineDateLabel=getTimelineStoryTimeLabel(evt); var timelineRawDate=String(evt.startTime||evt.storyYear||evt.chapterStoryTime||evt.year||evt.date||evt.time||''); if(evt.month&&evt.month!=='未标注'&&timelineRawDate.indexOf(String(evt.month))<0)timelineRawDate+=' '+String(evt.month); timelineDateLabel=rwAppendEraHint(this.plugin,timelineRawDate,evt.polity||evt.organization||'',evt.eraId)||timelineDateLabel; left.textContent = '[' + (timelineDateLabel !== '未注明故事时间' ? timelineDateLabel : '未标注') + '] ' + tagLabel + ' ' + String(evt.event || '').substring(0, 40) + (String(evt.event || '').length > 40 ? '...' : '');
             row.style.cursor = 'pointer';
             row.title = '点击打开该事件';
             row.addEventListener('click', function() { self.tab = 'timeline'; self.render(); self.showEditEvent(evt); });
@@ -21635,7 +22824,7 @@ var RW_PROJECT_DEFAULTS = {
     customFields: '', customRelationTypes: '', deletedRelationTypeValues: [], customRelationCategories: '', relationCategoryConfigs: {}, relationCategoryNames: null, factionFieldName: '阵营',
     deathFieldNames: '死亡,死亡时间', birthFieldNames: '出生,出生时间', firstAppearFieldName: '正文首次出现', intimateFieldName: '亲密人物',
     preset: 'default', customEventTags: [], customIntimacyLevels: '', currentTimePoint: '', timeFilterEnabled: true,
-    timelineWorldlines: [], activeTimelineWorldlineId: '', worldlineCharacterOverrides: {}, worldlineChapterTimes: {}, worldlineCharacterHistory: { version: 1, records: [] }, outlineEventLinks: {}, customPlotStatuses: [], customEventPrimaryTags: null, customEventSecondaryTags: null, settingCollectionFile: '设定集.md', chapterLibrary: { folder: '', chapters: [] },
+    timelineWorldlines: [], activeTimelineWorldlineId: '', worldlineCharacterOverrides: {}, worldlineChapterTimes: {}, worldlineCharacterHistory: { version: 1, records: [] }, outlineEventLinks: {}, outlineChapterLinks: {}, outlineHiddenCalendarItems: {}, customPlotStatuses: [], customEventPrimaryTags: null, customEventSecondaryTags: null, settingCollectionFile: '设定集.md', chapterLibrary: { folder: '', chapters: [] },
     useCaseMode: 'novel', hiddenTabs: [], viewTitle: '', termLabels: {}, tabLabels: {}, graphNotesFolder: '', worldbuildingFilePath: '', drawPoolFilePath: '', outlineFilePath: '', outlineTemplates: [{id:'general',name:'通用小说',fields:['本章目标','核心冲突','关键转折','出场人物','状态']}], activeOutlineTemplate: 'general', syncGraphOnSave: false, graphAutoSyncExplicitlyEnabled: false,
     graphSyncMode: 'all', graphSyncTypes: [], worldRecords: [], worldCategories: [], worldDataSchemaVersion: 2, worldDataMigrated: false,
     novelCompactUI: true, topChromeCollapsed: false, timelineMode: 'auto', timelineEra: 'auto', syncRelationsToMd: true, syncFirstAppearOnEvent: true, relationMetaFile: '关系与阵营.md', relationMetaFolder: '', novelTagPreset: 'gudai',
@@ -21664,9 +22853,9 @@ function rwApplyProjectSettings(plugin, record) {
     // 关系文件解析保护状态属于具体项目，不能跨项目沿用。
     plugin._rwRelationStoreUnsafe = false;
     rwEnsureWorldlineSettings(plugin);
-    ACTIVE_TIMELINE_ERA = plugin.settings.timelineEra || 'auto';
-    ACTIVE_STORY_CALENDAR = { startMonth: plugin.settings.calendarYearStartMonth || 1, assistMode: plugin.settings.calendarAssistMode || 'auto', rolloverBeforeStart: plugin.settings.calendarRolloverBeforeStart === true, monthNames: Array.isArray(plugin.settings.calendarMonthNames) ? plugin.settings.calendarMonthNames : RW_PROJECT_DEFAULTS.calendarMonthNames, seasonMonths: plugin.settings.calendarSeasonMonths || { spring: [1,2,3], summer: [4,5,6], autumn: [7,8,9], winter: [10,11,12] }, config: null, _calendarParsing: false };
-    rwSyncActiveStoryCalendar(plugin);
+    // 项目切换时通过当前视图注册的正式入口同步历法；首次启动时视图尚未创建，
+    // 此处安全跳过，MyView 构造时会立即用新项目设置完成首次同步。
+    rwRequestActiveStoryCalendarSync(plugin);
 }
 function rwProjectEnvelope(plugin) {
     var record = rwGetActiveProjectRecord(plugin);
@@ -21738,7 +22927,7 @@ RelationWeaverPlugin.prototype._createNovelProjectUnlocked = async function(name
         charFolder: folder, timelineFolder: folder, relationMetaFolder: folder, charFile: '人物索引.md', timelineFile: '时间线.md', relationMetaFile: '关系与阵营.md',
         graphNotesFolder: folder + '/关系图谱节点', worldbuildingFilePath: folder + '/世界观资料.md', drawPoolFilePath: folder + '/抽签池.md', outlineFilePath: folder + '/故事大纲.md',
         chapterLibrary: { folder: folder + '/正文', chapters: [] }, settingCollectionFile: '设定集.md', timelineWorldlines: [], activeTimelineWorldlineId: '',
-        worldlineCharacterOverrides: {}, worldlineChapterTimes: {}, worldlineCharacterHistory: { version: 1, records: [] }, outlineEventLinks: {}, timelineEventRegistry: {},
+        worldlineCharacterOverrides: {}, worldlineChapterTimes: {}, worldlineCharacterHistory: { version: 1, records: [] }, outlineEventLinks: {}, outlineChapterLinks: {}, outlineHiddenCalendarItems: {}, timelineEventRegistry: {},
         worldRecords: [], worldCategories: [], chapterLibraryState: { folder: folder + '/正文', chapters: [] }
     });
     await rwFlushActiveNovelProject(this);
